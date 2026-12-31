@@ -322,8 +322,8 @@ function useCompareText(
   const targetKey = !enabled || !target
     ? ""
     : target.kind === "revision"
-      ? `rev:${target.revisionId}:${retryCount}`
-      : `sib:${target.name}:${siblingVersion}:${retryCount}`;
+      ? `${docId}:rev:${target.revisionId}:${retryCount}`
+      : `${docId}:sib:${target.name}:${siblingVersion}:${retryCount}`;
 
   useEffect(() => {
     if (!enabled || !target) {
@@ -366,7 +366,17 @@ function useCompareText(
     };
   }, [rpc, docId, enabled, targetKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return state;
+  if (!enabled || !target) {
+    return { key: "", content: null, label: null, loading: false, error: null };
+  }
+  const stale = state.key !== targetKey;
+  return {
+    key: targetKey,
+    content: stale ? null : state.content,
+    label: stale ? null : state.label,
+    loading: stale || state.loading,
+    error: stale ? null : state.error,
+  };
 }
 
 /** Loads the document body for the current version; keeps the last one while reloading. */
@@ -770,6 +780,20 @@ export function Workspace({
     (resolvedTarget.kind === "revision" && targetSide.loading);
   const compareError = baselineSide.error ?? targetSide.error;
 
+  const diffKey = useMemo(() => {
+    const base =
+      resolvedBaseline === null
+        ? "none"
+        : resolvedBaseline.kind === "revision"
+          ? `rev:${resolvedBaseline.revisionId}`
+          : `sib:${resolvedBaseline.name}`;
+    const target =
+      resolvedTarget.kind === "current"
+        ? "current"
+        : `rev:${resolvedTarget.revisionId}`;
+    return `${base}->${target}`;
+  }, [resolvedBaseline, resolvedTarget]);
+
   const diffResult = useMemo(() => {
     if (!compareEnabled || compareOldContent === null || compareNewContent === null) return null;
     return diffMarkdownBlocks(compareOldContent, compareNewContent);
@@ -1148,7 +1172,12 @@ export function Workspace({
         filePath={doc.name}
         view={sourceView}
         hasBaseline={resolvedBaseline !== null}
-        loading={loadingCompare && (compareOldContent === null || compareNewContent === null)}
+        loading={
+          !compareError &&
+          (loadingCompare ||
+            (resolvedBaseline !== null && compareOldContent === null) ||
+            (resolvedTarget.kind === "revision" && compareNewContent === null))
+        }
         error={compareError}
         onRetry={() => setCompareRetry((value) => value + 1)}
       />
@@ -1174,6 +1203,7 @@ export function Workspace({
         diff={
           mdView === "diff" && compareOldContent !== null
             ? {
+                diffKey,
                 oldContent: compareOldContent,
                 hideRemoved,
                 activeChangeIndex,
@@ -1529,5 +1559,5 @@ export function ReviewOpener({ path, source, Original }: PluginFileOpenerProps) 
       </Centered>
     );
   }
-  return <Workspace doc={doc} source={source} path={path} onShowOriginal={() => setOriginal(true)} />;
+  return <Workspace key={doc.id} doc={doc} source={source} path={path} onShowOriginal={() => setOriginal(true)} />;
 }

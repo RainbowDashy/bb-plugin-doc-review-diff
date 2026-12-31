@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { parsePatchFiles } from "@pierre/diffs";
-import { buildUnifiedPatch, diffInline, diffLines, diffMarkdownBlocks, tokenizeInline } from "./md-diff";
+import { buildUnifiedPatch, diffInline, diffLines, diffMarkdownBlocks, normalizeLineEndings, tokenizeInline } from "./md-diff";
 
 describe("line diff", () => {
-  it("normalizes CRLF and handles empty files and end-of-file newlines", () => {
+  it("normalizes CRLF and CR and handles empty files and end-of-file newlines", () => {
+    expect(normalizeLineEndings("a\r\nb\rc\n")).toBe("a\nb\nc\n");
     expect(diffLines("a\r\nb\r\n", "a\nb\n")).toMatchObject({ added: 0, removed: 0 });
+    expect(diffLines("a\rb\r", "a\nb\n")).toMatchObject({ added: 0, removed: 0 });
+    expect(diffLines("a\r\nb\rc", "a\nb\nc")).toMatchObject({ added: 0, removed: 0 });
+    expect(buildUnifiedPatch("a\rb\r", "a\rx\r", "old.md", "new.md"))
+      .toBe("--- a/old.md\n+++ b/new.md\n@@ -1,2 +1,2 @@\n a\n-b\n+x\n");
     expect(diffLines("", "a\n")).toMatchObject({ added: 1, removed: 0 });
     expect(diffLines("a\n", "")).toMatchObject({ added: 0, removed: 1 });
     expect(diffLines("a", "a\n")).toMatchObject({ added: 1, removed: 1 });
@@ -95,5 +100,25 @@ describe("Markdown blocks", () => {
     expect(result.blocks.map((x) => x.kind)).toEqual(["added", "modified", "modified"]);
     const large = diffMarkdownBlocks("old paragraph\n\n".repeat(500), "new section\n\n".repeat(500));
     expect(large.stats.changeCount).toBe(1000);
+  });
+  it("does not let reference definitions mark unchanged blocks modified or falsely pair unrelated blocks", () => {
+    const defsOld = [
+      "[a]: https://example.com/alpha/one",
+      "[b]: https://example.com/beta/two",
+      "[c]: https://example.com/gamma/three",
+    ].join("\n");
+    const defsNew = defsOld.replace("alpha/one", "alpha/updated");
+    const onlyDefChanged = diffMarkdownBlocks(
+      `First paragraph.\n\nSecond paragraph [link][a].\n\n${defsOld}\n`,
+      `First paragraph.\n\nSecond paragraph [link][a].\n\n${defsNew}\n`,
+    );
+    expect(onlyDefChanged.blocks.map((x) => x.kind)).toEqual(["equal", "equal"]);
+    expect(onlyDefChanged.stats.changeCount).toBe(0);
+
+    const unrelated = diffMarkdownBlocks(
+      `Cats sleep.\n\n${defsOld}\n`,
+      `Quantum rockets.\n\n${defsOld}\n`,
+    );
+    expect(unrelated.blocks.map((x) => x.kind)).toEqual(["removed", "added"]);
   });
 });

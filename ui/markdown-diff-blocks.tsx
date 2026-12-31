@@ -54,14 +54,8 @@ interface StyledRun {
 
 const SAFE_HREF = /^(?:https?:\/\/|mailto:|#)/i;
 
-/** Flattens marked inline tokens into styled plain-text runs. Returns null for images or raw HTML. */
-function flattenInlineMarkdown(markdown: string): StyledRun[] | null {
-  let tokens: Token[];
-  try {
-    tokens = Lexer.lexInline(markdown, { gfm: true });
-  } catch {
-    return null;
-  }
+/** Flattens already-lexed marked inline tokens into styled plain-text runs. Returns null for images or raw HTML. */
+function flattenInlineTokens(tokens: readonly Token[]): StyledRun[] | null {
   const runs: StyledRun[] = [];
   const walk = (items: readonly Token[], style: InlineStyle): boolean => {
     for (const token of items) {
@@ -221,17 +215,6 @@ function InlineDiffRuns({
   );
 }
 
-/** Strips trailing link reference definitions appended by `splitBlocks`. */
-function stripAppendedDefs(markdown: string): string {
-  const tokens = Lexer.lex(markdown, { gfm: true });
-  const primary = tokens.filter((tok) => tok.type !== "def");
-  if (primary.length === tokens.length) return markdown;
-  return primary
-    .map((tok) => tok.raw)
-    .join("")
-    .replace(/\n+$/, "");
-}
-
 function primaryToken(markdown: string): Token | null {
   try {
     const tokens = Lexer.lex(markdown, { gfm: true });
@@ -287,41 +270,55 @@ type ListDiffEntry =
   | { kind: "removed"; item: Tokens.ListItem }
   | { kind: "modified"; oldItem: Tokens.ListItem; newItem: Tokens.ListItem };
 
-/** Order-preserving item diff with similarity pairing for modified list items. */
+const MAX_LIST_DIFF_CELLS = 100_000;
+
+/** Order-preserving item diff with bounded LCS and similarity pairing for modified list items. */
 function diffListItems(
   oldItems: readonly Tokens.ListItem[],
   newItems: readonly Tokens.ListItem[],
 ): ListDiffEntry[] {
   const a = oldItems.map((it) => it.text.trim());
   const b = newItems.map((it) => it.text.trim());
-  const n = a.length;
-  const m = b.length;
 
-  // LCS on trimmed item text.
-  const width = m + 1;
-  const dp = new Uint32Array((n + 1) * width);
-  for (let i = n - 1; i >= 0; i -= 1) {
-    for (let j = m - 1; j >= 0; j -= 1) {
-      dp[i * width + j] =
-        a[i] === b[j]
-          ? 1 + dp[(i + 1) * width + j + 1]!
-          : Math.max(dp[(i + 1) * width + j]!, dp[i * width + j + 1]!);
-    }
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start += 1;
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA -= 1;
+    endB -= 1;
   }
 
   const rawSteps: { kind: "equal" | "del" | "ins"; oldIdx: number; newIdx: number }[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < n && j < m) {
-    if (a[i] === b[j]) rawSteps.push({ kind: "equal", oldIdx: i++, newIdx: j++ });
-    else if (dp[(i + 1) * width + j]! >= dp[i * width + j + 1]!) {
-      rawSteps.push({ kind: "del", oldIdx: i++, newIdx: j });
-    } else {
-      rawSteps.push({ kind: "ins", oldIdx: i, newIdx: j++ });
+  for (let k = 0; k < start; k += 1) rawSteps.push({ kind: "equal", oldIdx: k, newIdx: k });
+
+  const n = endA - start;
+  const m = endB - start;
+  let i = start;
+  let j = start;
+  if (n * m <= MAX_LIST_DIFF_CELLS) {
+    const width = m + 1;
+    const dp = new Uint32Array((n + 1) * width);
+    for (let x = n - 1; x >= 0; x -= 1) {
+      for (let y = m - 1; y >= 0; y -= 1) {
+        dp[x * width + y] =
+          a[start + x] === b[start + y]
+            ? 1 + dp[(x + 1) * width + y + 1]!
+            : Math.max(dp[(x + 1) * width + y]!, dp[x * width + y + 1]!);
+      }
+    }
+    while (i < endA && j < endB) {
+      if (a[i] === b[j]) rawSteps.push({ kind: "equal", oldIdx: i++, newIdx: j++ });
+      else if (dp[(i - start + 1) * width + (j - start)]! >= dp[(i - start) * width + (j - start + 1)]!) {
+        rawSteps.push({ kind: "del", oldIdx: i++, newIdx: j });
+      } else {
+        rawSteps.push({ kind: "ins", oldIdx: i, newIdx: j++ });
+      }
     }
   }
-  while (i < n) rawSteps.push({ kind: "del", oldIdx: i++, newIdx: j });
-  while (j < m) rawSteps.push({ kind: "ins", oldIdx: i, newIdx: j++ });
+  while (i < endA) rawSteps.push({ kind: "del", oldIdx: i++, newIdx: j });
+  while (j < endB) rawSteps.push({ kind: "ins", oldIdx: i, newIdx: j++ });
+  while (i < a.length) rawSteps.push({ kind: "equal", oldIdx: i++, newIdx: j++ });
 
   const entries: ListDiffEntry[] = [];
   for (let at = 0; at < rawSteps.length; ) {
@@ -340,33 +337,36 @@ function diffListItems(
     }
     const rn = removed.length;
     const am = added.length;
+    const bounded = rn * am <= MAX_LIST_DIFF_CELLS;
     const w = am + 1;
-    const scores = new Float32Array((rn + 1) * w);
-    const sims = new Float32Array(rn * am);
-    const oldSets = removed.map((it) => itemTokensSet(it.text));
-    const newSets = added.map((it) => itemTokensSet(it.text));
-    for (let x = rn - 1; x >= 0; x -= 1) {
-      for (let y = am - 1; y >= 0; y -= 1) {
-        const xs = oldSets[x]!;
-        const ys = newSets[y]!;
-        let common = 0;
-        for (const tok of xs) if (ys.has(tok)) common += 1;
-        const sim = xs.size + ys.size ? (2 * common) / (xs.size + ys.size) : 0;
-        sims[x * am + y] = sim >= 0.32 ? sim : 0;
-        scores[x * w + y] = Math.max(
-          scores[(x + 1) * w + y]!,
-          scores[x * w + y + 1]!,
-          sim >= 0.32 ? sim + scores[(x + 1) * w + y + 1]! : 0,
-        );
+    const scores = new Float32Array(bounded ? (rn + 1) * w : 0);
+    const sims = new Float32Array(bounded ? rn * am : 0);
+    if (bounded) {
+      const oldSets = removed.map((it) => itemTokensSet(it.text));
+      const newSets = added.map((it) => itemTokensSet(it.text));
+      for (let x = rn - 1; x >= 0; x -= 1) {
+        for (let y = am - 1; y >= 0; y -= 1) {
+          const xs = oldSets[x]!;
+          const ys = newSets[y]!;
+          let common = 0;
+          for (const tok of xs) if (ys.has(tok)) common += 1;
+          const sim = xs.size + ys.size ? (2 * common) / (xs.size + ys.size) : 0;
+          sims[x * am + y] = sim >= 0.32 ? sim : 0;
+          scores[x * w + y] = Math.max(
+            scores[(x + 1) * w + y]!,
+            scores[x * w + y + 1]!,
+            sim >= 0.32 ? sim + scores[(x + 1) * w + y + 1]! : 0,
+          );
+        }
       }
     }
     let rx = 0;
     let ay = 0;
     while (rx < rn || ay < am) {
-      const sim = rx < rn && ay < am ? sims[rx * am + ay]! : 0;
+      const sim = bounded && rx < rn && ay < am ? sims[rx * am + ay]! : 0;
       if (sim && scores[rx * w + ay]! <= sim + scores[(rx + 1) * w + ay + 1]! + 0.00001) {
         entries.push({ kind: "modified", oldItem: removed[rx++]!, newItem: added[ay++]! });
-      } else if (rx < rn && (ay >= am || scores[(rx + 1) * w + ay]! >= scores[rx * w + ay + 1]!)) {
+      } else if (rx < rn && (ay >= am || !bounded || scores[(rx + 1) * w + ay]! >= scores[rx * w + ay + 1]!)) {
         entries.push({ kind: "removed", item: removed[rx++]! });
       } else {
         entries.push({ kind: "added", item: added[ay++]! });
@@ -376,18 +376,28 @@ function diffListItems(
   return entries;
 }
 
-function simpleListItemText(item: Tokens.ListItem): string | null {
-  if (!item.tokens || item.tokens.length === 0) return item.text;
-  const parts: string[] = [];
+function simpleListItemTokens(item: Tokens.ListItem): Token[] | null {
+  if (!item.tokens || item.tokens.length === 0) {
+    return item.text ? [{ type: "text", raw: item.text, text: item.text } as Tokens.Text] : [];
+  }
+  const inlineTokens: Token[] = [];
+  let seenBlock = false;
   for (const tok of item.tokens) {
-    if (tok.type === "space") continue;
+    if (tok.type === "space" || tok.type === "checkbox") continue;
     if (tok.type === "text" || tok.type === "paragraph") {
-      parts.push((tok as Tokens.Text | Tokens.Paragraph).text);
+      if (seenBlock) inlineTokens.push({ type: "br", raw: "\n" } as Tokens.Br);
+      seenBlock = true;
+      const children = (tok as Tokens.Text | Tokens.Paragraph).tokens;
+      if (children && children.length > 0) inlineTokens.push(...children);
+      else {
+        const text = (tok as Tokens.Text | Tokens.Paragraph).text;
+        inlineTokens.push({ type: "text", raw: tok.raw, text } as Tokens.Text);
+      }
     } else {
       return null;
     }
   }
-  return parts.join("\n");
+  return inlineTokens;
 }
 
 function LineDiffDrawer({
@@ -536,20 +546,18 @@ const ModifiedDiffBlock = memo(function ModifiedDiffBlock({
   hideRemoved: boolean;
   isActive: boolean;
 }) {
-  const oldClean = useMemo(() => stripAppendedDefs(block.oldBlock.markdown), [block.oldBlock.markdown]);
-  const newClean = useMemo(() => stripAppendedDefs(block.newBlock.markdown), [block.newBlock.markdown]);
   const newMarkdown = useMemo(
     () => rewriteImages(block.newBlock.markdown, assetBaseUrl),
     [block.newBlock.markdown, assetBaseUrl],
   );
 
   const rendered = useMemo((): ReactNode => {
-    const oldTok = primaryToken(oldClean);
-    const newTok = primaryToken(newClean);
+    const oldTok = primaryToken(block.oldBlock.markdown);
+    const newTok = primaryToken(block.newBlock.markdown);
 
     if (oldTok && newTok && oldTok.type === "heading" && newTok.type === "heading") {
-      const oldRuns = flattenInlineMarkdown((oldTok as Tokens.Heading).text);
-      const newRuns = flattenInlineMarkdown((newTok as Tokens.Heading).text);
+      const oldRuns = flattenInlineTokens((oldTok as Tokens.Heading).tokens ?? []);
+      const newRuns = flattenInlineTokens((newTok as Tokens.Heading).tokens ?? []);
       if (oldRuns && newRuns) {
         return (
           <HeadingElement depth={(newTok as Tokens.Heading).depth}>
@@ -560,8 +568,8 @@ const ModifiedDiffBlock = memo(function ModifiedDiffBlock({
     }
 
     if (oldTok && newTok && oldTok.type === "paragraph" && newTok.type === "paragraph") {
-      const oldRuns = flattenInlineMarkdown((oldTok as Tokens.Paragraph).text);
-      const newRuns = flattenInlineMarkdown((newTok as Tokens.Paragraph).text);
+      const oldRuns = flattenInlineTokens((oldTok as Tokens.Paragraph).tokens ?? []);
+      const newRuns = flattenInlineTokens((newTok as Tokens.Paragraph).tokens ?? []);
       if (oldRuns && newRuns) {
         return (
           <p className="text-sm leading-relaxed">
@@ -583,8 +591,8 @@ const ModifiedDiffBlock = memo(function ModifiedDiffBlock({
         newInner.every((tk) => tk.type === "paragraph");
       if (sameParaCount) {
         const pairs = oldInner.map((oldP, idx) => ({
-          oldRuns: flattenInlineMarkdown((oldP as Tokens.Paragraph).text),
-          newRuns: flattenInlineMarkdown((newInner[idx] as Tokens.Paragraph).text),
+          oldRuns: flattenInlineTokens((oldP as Tokens.Paragraph).tokens ?? []),
+          newRuns: flattenInlineTokens((newInner[idx] as Tokens.Paragraph).tokens ?? []),
         }));
         if (pairs.every((pair) => pair.oldRuns && pair.newRuns)) {
           return (
@@ -617,8 +625,8 @@ const ModifiedDiffBlock = memo(function ModifiedDiffBlock({
           {entries.map((entry, index) => {
             if (entry.kind === "removed") {
               if (hideRemoved) return null;
-              const simple = simpleListItemText(entry.item);
-              const runs = simple !== null ? flattenInlineMarkdown(simple) : null;
+              const tokens = simpleListItemTokens(entry.item);
+              const runs = tokens !== null ? flattenInlineTokens(tokens) : null;
               return (
                 <li key={`rm-${index}`} data-diff-del="" className="doc-review-diff-item-removed rounded-sm px-1">
                   {renderTaskBox(entry.item)}
@@ -634,8 +642,8 @@ const ModifiedDiffBlock = memo(function ModifiedDiffBlock({
               );
             }
             if (entry.kind === "added") {
-              const simple = simpleListItemText(entry.item);
-              const runs = simple !== null ? flattenInlineMarkdown(simple) : null;
+              const tokens = simpleListItemTokens(entry.item);
+              const runs = tokens !== null ? flattenInlineTokens(tokens) : null;
               return (
                 <li key={`add-${index}`} className="doc-review-diff-item-added rounded-sm px-1">
                   {renderTaskBox(entry.item)}
@@ -651,8 +659,8 @@ const ModifiedDiffBlock = memo(function ModifiedDiffBlock({
               );
             }
             if (entry.kind === "equal") {
-              const simple = simpleListItemText(entry.item);
-              const runs = simple !== null ? flattenInlineMarkdown(simple) : null;
+              const tokens = simpleListItemTokens(entry.item);
+              const runs = tokens !== null ? flattenInlineTokens(tokens) : null;
               return (
                 <li key={`eq-${index}`} className="px-1">
                   {renderTaskBox(entry.item)}
@@ -668,10 +676,10 @@ const ModifiedDiffBlock = memo(function ModifiedDiffBlock({
               );
             }
             // modified item
-            const oldSimple = simpleListItemText(entry.oldItem);
-            const newSimple = simpleListItemText(entry.newItem);
-            const oldRuns = oldSimple !== null ? flattenInlineMarkdown(oldSimple) : null;
-            const newRuns = newSimple !== null ? flattenInlineMarkdown(newSimple) : null;
+            const oldTokens = simpleListItemTokens(entry.oldItem);
+            const newTokens = simpleListItemTokens(entry.newItem);
+            const oldRuns = oldTokens !== null ? flattenInlineTokens(oldTokens) : null;
+            const newRuns = newTokens !== null ? flattenInlineTokens(newTokens) : null;
             if (oldRuns && newRuns) {
               return (
                 <li key={`mod-${index}`} className="px-1">
@@ -700,10 +708,10 @@ const ModifiedDiffBlock = memo(function ModifiedDiffBlock({
     return (
       <>
         <Markdown content={newMarkdown} experimental_document={linkDocument} />
-        <LineDiffDrawer oldText={oldClean} newText={newClean} />
+        <LineDiffDrawer oldText={block.oldBlock.rawMarkdown} newText={block.newBlock.rawMarkdown} />
       </>
     );
-  }, [oldClean, newClean, newMarkdown, assetBaseUrl, linkDocument, hideRemoved]);
+  }, [block.oldBlock.markdown, block.newBlock.markdown, block.oldBlock.rawMarkdown, block.newBlock.rawMarkdown, newMarkdown, assetBaseUrl, linkDocument, hideRemoved]);
 
   return (
     <div
@@ -778,6 +786,7 @@ const AddedDiffBlock = memo(function AddedDiffBlock({
 });
 
 export interface MarkdownDiffBlocksProps {
+  diffKey?: string;
   oldContent: string;
   newContent: string;
   assetBaseUrl: string | null;
@@ -788,6 +797,7 @@ export interface MarkdownDiffBlocksProps {
 }
 
 export function MarkdownDiffBlocks({
+  diffKey,
   oldContent,
   newContent,
   assetBaseUrl,
@@ -805,6 +815,8 @@ export function MarkdownDiffBlocks({
   if (computed.blocks.length === 0) {
     return <p className="text-sm text-muted-foreground">{t.empty}</p>;
   }
+
+  const keyPrefix = diffKey ? `${diffKey}:` : "";
 
   return (
     <>
@@ -834,7 +846,7 @@ export function MarkdownDiffBlocks({
         if (block.kind === "removed") {
           return (
             <RemovedDiffBlock
-              key={`rm:${block.oldBlock.start}:${block.changeIndex}`}
+              key={`${keyPrefix}rm:${block.oldBlock.start}:${block.changeIndex}`}
               block={block}
               assetBaseUrl={assetBaseUrl}
               linkDocument={linkDocument}
@@ -845,7 +857,7 @@ export function MarkdownDiffBlocks({
         }
         return (
           <ModifiedDiffBlock
-            key={`mod:${block.newBlock.start}:${block.changeIndex}`}
+            key={`${keyPrefix}mod:${block.newBlock.start}:${block.changeIndex}`}
             block={block}
             assetBaseUrl={assetBaseUrl}
             linkDocument={linkDocument}

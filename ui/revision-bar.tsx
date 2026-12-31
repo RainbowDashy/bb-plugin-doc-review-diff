@@ -202,16 +202,16 @@ export function RevisionBar({
   return (
     <div
       className={cn(
-        "flex shrink-0 flex-wrap items-center justify-between gap-y-1.5 border-b border-border bg-muted/25 py-1.5 text-xs",
+        "@container flex shrink-0 flex-wrap items-center justify-between gap-y-1.5 border-b border-border bg-muted/25 py-1.5 text-xs",
         compact ? "gap-x-1.5 px-2" : "gap-x-2.5 px-3",
       )}
     >
       {/* Left: Baseline -> Target pickers */}
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+      <div className="relative flex min-w-0 flex-wrap items-center gap-1.5">
         {!compact ? <span className="shrink-0 text-muted-foreground">{t.compare}</span> : null}
 
         {/* Baseline dropdown */}
-        <div ref={baselineBox} className="relative">
+        <div ref={baselineBox} className={compact ? undefined : "relative"}>
           <button
             type="button"
             title={baselineTitle}
@@ -229,7 +229,7 @@ export function RevisionBar({
           </button>
 
           {openMenu === "baseline" ? (
-            <div className="absolute left-0 top-full z-50 mt-1 max-h-80 w-76 overflow-y-auto rounded-md border border-border bg-popover p-1 text-xs text-popover-foreground shadow-lg">
+            <div className="absolute left-0 top-full z-50 mt-1 max-h-80 w-76 max-w-[min(19rem,calc(100cqw-1rem),calc(100vw-1rem))] overflow-y-auto rounded-md border border-border bg-popover p-1 text-xs text-popover-foreground shadow-lg">
               <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
                 {t.snapshots}
               </div>
@@ -331,7 +331,7 @@ export function RevisionBar({
         <Icon name="ArrowRight" className="size-3 shrink-0 text-muted-foreground" aria-hidden />
 
         {/* Target dropdown */}
-        <div ref={targetBox} className="relative">
+        <div ref={targetBox} className={compact ? undefined : "relative"}>
           <button
             type="button"
             title={targetTitle}
@@ -345,7 +345,12 @@ export function RevisionBar({
           </button>
 
           {openMenu === "target" ? (
-            <div className="absolute left-0 top-full z-50 mt-1 max-h-80 w-68 overflow-y-auto rounded-md border border-border bg-popover p-1 text-xs text-popover-foreground shadow-lg">
+            <div
+              className={cn(
+                "absolute top-full z-50 mt-1 max-h-80 max-w-[min(17rem,calc(100cqw-1rem),calc(100vw-1rem))] overflow-y-auto rounded-md border border-border bg-popover p-1 text-xs text-popover-foreground shadow-lg",
+                compact ? "left-0 w-68" : "right-0 w-60",
+              )}
+            >
               <button
                 type="button"
                 onClick={() => {

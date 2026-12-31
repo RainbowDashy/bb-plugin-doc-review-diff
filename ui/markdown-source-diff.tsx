@@ -4,7 +4,7 @@ import { experimental_Diff as Diff } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { defineMessages, useMessages } from "@/lib/i18n";
-import { buildUnifiedPatch } from "../src/md-diff";
+import { buildUnifiedPatch, normalizeLineEndings } from "../src/md-diff";
 
 const messages = defineMessages(
   {
@@ -47,9 +47,11 @@ export function MarkdownSourceDiff({
   onRetry?: () => void;
 }) {
   const t = useMessages(messages);
+  const normalizedOld = useMemo(() => normalizeLineEndings(oldContent), [oldContent]);
+  const normalizedNew = useMemo(() => normalizeLineEndings(newContent), [newContent]);
   const patch = useMemo(
-    () => (hasBaseline ? buildUnifiedPatch(oldContent, newContent, oldLabel, newLabel) : ""),
-    [hasBaseline, oldContent, newContent, oldLabel, newLabel],
+    () => (hasBaseline ? buildUnifiedPatch(normalizedOld, normalizedNew, oldLabel, newLabel) : ""),
+    [hasBaseline, normalizedOld, normalizedNew, oldLabel, newLabel],
   );
 
   if (loading) {
@@ -100,8 +102,8 @@ export function MarkdownSourceDiff({
         patch={patch}
         view={view}
         experimental_fullFileContents={{
-          old: { path: oldLabel, content: oldContent },
-          new: { path: newLabel, content: newContent },
+          old: { path: oldLabel, content: normalizedOld },
+          new: { path: newLabel, content: normalizedNew },
         }}
       />
     </div>

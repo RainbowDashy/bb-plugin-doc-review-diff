@@ -32,6 +32,24 @@ describe("splitBlocks", () => {
     const blocks = splitBlocks(SOURCE);
     expect(blocks[0]!.markdown).toContain("```yaml");
     expect(blocks[2]!.markdown).toContain("[ref]: https://example.com");
+    expect(blocks[2]!.rawMarkdown).not.toContain("[ref]: https://example.com");
+  });
+
+  it("ignores link-definition-like lines inside fenced code blocks", () => {
+    const md = [
+      "Intro paragraph.",
+      "",
+      "```ini",
+      "[section]: value",
+      "```",
+      "",
+      "[real]: https://example.com",
+    ].join("\n");
+    const blocks = splitBlocks(md);
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]!.markdown).toContain("[real]: https://example.com");
+    expect(blocks[0]!.markdown).not.toContain("[section]: value");
+    expect(blocks[0]!.rawMarkdown).toBe("Intro paragraph.");
   });
 
   it("treats CRLF input like LF", () => {

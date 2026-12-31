@@ -4,7 +4,10 @@ export interface MdBlock {
   /** 1-based, inclusive source lines. */
   start: number;
   end: number;
+  /** Renderable Markdown (with document-wide link reference definitions appended when present). */
   markdown: string;
+  /** The block's own Markdown without appended document-wide link reference definitions. */
+  rawMarkdown: string;
 }
 
 function countLines(text: string): number {
@@ -13,14 +16,6 @@ function countLines(text: string): number {
     if (text.charCodeAt(index) === 10) lines += 1;
   }
   return lines;
-}
-
-/** Link reference definitions, appended to every block so `[x][ref]` still resolves. */
-function referenceDefinitions(source: string): string {
-  return source
-    .split("\n")
-    .filter((line) => /^ {0,3}\[[^\]\n]+\]:\s*\S/.test(line))
-    .join("\n");
 }
 
 export function splitBlocks(input: string): MdBlock[] {
@@ -34,19 +29,27 @@ export function splitBlocks(input: string): MdBlock[] {
   if (front) {
     const raw = front[0];
     const lines = countLines(raw);
-    blocks.push({ start: 1, end: lines, markdown: "```yaml\n" + front[1] + "\n```" });
+    const fenced = "```yaml\n" + front[1] + "\n```";
+    blocks.push({ start: 1, end: lines, markdown: fenced, rawMarkdown: fenced });
     offset = raw.length;
     line = lines + 1;
   }
 
   const body = source.slice(offset);
-  const definitions = referenceDefinitions(body);
   let tokens: ReturnType<typeof Lexer.lex>;
   try {
     tokens = Lexer.lex(body, { gfm: true });
   } catch {
-    return [{ start: line, end: line + countLines(body), markdown: body }];
+    return [{ start: line, end: line + countLines(body), markdown: body, rawMarkdown: body }];
   }
+
+  // Collect only real top-level link reference definitions so `[x][ref]` resolves
+  // per block without matching `[section]: value` lines inside fenced code blocks.
+  const definitions = tokens
+    .filter((token) => token.type === "def")
+    .map((token) => token.raw.replace(/\n+$/, ""))
+    .filter(Boolean)
+    .join("\n");
 
   let cursor = 0;
   let cursorLine = line;
@@ -64,6 +67,7 @@ export function splitBlocks(input: string): MdBlock[] {
     blocks.push({
       start: startLine,
       end: endLine,
+      rawMarkdown: trailing,
       markdown: definitions ? `${trailing}\n\n${definitions}` : trailing,
     });
   }

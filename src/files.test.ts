@@ -138,6 +138,34 @@ describe("sibling Markdown", () => {
     expect(requests).toEqual([{ hostId: "win", path: "C:/docs" }, { hostId: "win", path: "C:/docs/10.md" }]);
   });
 
+  it("skips and rejects local symlinks pointing outside the document folder", async () => {
+    const { mkdtemp, writeFile, mkdir, symlink, rm } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const path = await import("node:path");
+    const base = await mkdtemp(path.join(tmpdir(), "doc-symlink-"));
+    try {
+      const folder = path.join(base, "docs");
+      const sub = path.join(folder, "nested");
+      await mkdir(sub, { recursive: true });
+      await writeFile(path.join(base, "secret.md"), "top secret");
+      await writeFile(path.join(sub, "child.md"), "nested content");
+      await writeFile(path.join(folder, "current.md"), "current");
+      await writeFile(path.join(folder, "real.md"), "same folder");
+      await symlink(path.join(base, "secret.md"), path.join(folder, "escape.md"));
+      await symlink(path.join(sub, "child.md"), path.join(folder, "into-sub.md"));
+      await symlink(path.join(folder, "real.md"), path.join(folder, "alias.md"));
+
+      const doc = { id: "d", hostId: null, absPath: path.join(folder, "current.md"), kind: "md" as const };
+      const files = new DocFiles(bb, base);
+      expect((await files.listSiblingMarkdown(doc)).map((x) => x.name)).toEqual(["alias.md", "real.md"]);
+      await expect(files.readSiblingMarkdown(doc, "escape.md")).rejects.toThrow("leaves its document folder");
+      await expect(files.readSiblingMarkdown(doc, "into-sub.md")).rejects.toThrow("leaves its document folder");
+      expect(await files.readSiblingMarkdown(doc, "alias.md")).toMatchObject({ content: "same folder", name: "alias.md" });
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
   it("checks actual remote bytes even when reported size is wrong", async () => {
     const remoteBb = { sdk: { files: { read: async () => ({ content: "x".repeat(4 * 1024 * 1024 + 1), contentEncoding: "utf8", sizeBytes: 1 }) } } } as unknown as BbPluginApi;
     await expect(new DocFiles(remoteBb, "/unused").readSiblingMarkdown({ id: "d", hostId: "remote", absPath: "/docs/a.md", kind: "md" }, "b.md"))

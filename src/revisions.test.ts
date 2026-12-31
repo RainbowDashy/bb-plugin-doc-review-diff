@@ -60,14 +60,17 @@ describe("revision snapshots", () => {
     expect(record("a\nb\n", "auto", 15_003)).toEqual({ revision: original, changed: true });
     expect(store.listRevisions(doc.id)).toEqual([original]);
   });
-  it("keeps auto edits outside the window and protected checkpoints separate", () => {
+  it("keeps auto edits outside the window, on clock rollback, and protected checkpoints separate", () => {
     const { store, doc, record } = setup();
-    record("a");
-    record("b", "auto", 2);
-    record("c", "auto", 15_003);
-    record("c", "manual", 15_004);
-    record("d", "auto", 15_005);
-    expect(store.listRevisions(doc.id).map((x) => x.reason)).toEqual(["auto", "manual", "auto", "open"]);
+    record("a", "auto", 10_000);
+    record("b", "auto", 20_000);
+    // Clock rollback (now < latest.createdAt) must not coalesce into the newer revision.
+    record("b2", "auto", 19_000);
+    record("c", "auto", 36_000);
+    record("c", "manual", 36_001);
+    record("d", "auto", 36_002);
+    expect(store.listRevisions(doc.id)).toHaveLength(5);
+    expect(store.listRevisions(doc.id).map((x) => x.reason)).toEqual(["auto", "manual", "auto", "auto", "open"]);
   });
   it("prunes to 50 in stable insertion order even when timestamps tie", () => {
     const { store, doc, record } = setup();

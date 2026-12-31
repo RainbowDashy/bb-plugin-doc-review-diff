@@ -1,7 +1,7 @@
 // Where a document lives and how to read it. Files on the bb server's own
 // machine are read from disk; files on other machines go through bb.sdk.files
 // and, for rendering, are copied into the plugin's cache.
-import { readFile, readdir, stat } from "node:fs/promises";
+import { lstat, readFile, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
@@ -221,9 +221,12 @@ export class DocFiles {
       (isWindowsPath(doc.absPath) ? name.toLowerCase() !== ownName.toLowerCase() : name !== ownName);
     let siblings: SiblingFile[];
     if (doc.hostId === null) {
-      const names = await readdir(parent);
+      const [realParent, names] = await Promise.all([realpath(parent), readdir(parent)]);
       const entries = await Promise.all(names.filter(eligible).map(async (name) => {
-        const info = await stat(path.posix.join(parent, name)).catch(() => null);
+        const candidate = path.posix.join(parent, name);
+        const realTarget = await realpath(candidate).catch(() => null);
+        if (!realTarget || path.dirname(realTarget) !== realParent) return null;
+        const info = await stat(realTarget).catch(() => null);
         return info?.isFile() ? { name, mtimeMs: info.mtimeMs } : null;
       }));
       siblings = entries.filter((entry): entry is SiblingFile & { mtimeMs: number } => entry !== null);
@@ -242,12 +245,22 @@ export class DocFiles {
     const parent = path.posix.dirname(normalizeAbsolute(doc.absPath));
     const absPath = normalizeAbsolute((isWindowsPath(doc.absPath) ? path.win32 : path.posix).resolve(parent, name));
     if (path.posix.dirname(absPath) !== parent) throw new Error("The file leaves its document folder.");
+    if (doc.hostId === null) {
+      const [realParent, linkInfo] = await Promise.all([realpath(parent), lstat(absPath)]);
+      const realTarget = await realpath(absPath);
+      if (path.dirname(realTarget) !== realParent) throw new Error("The file leaves its document folder.");
+      const info = linkInfo.isSymbolicLink() ? await stat(realTarget) : linkInfo;
+      if (!info.isFile()) throw new Error("Expected a plain Markdown filename.");
+      if (info.size > MARKDOWN_MAX_BYTES) throw new Error("This file is too large to review.");
+      const bytes = await readFile(realTarget);
+      if (bytes.length > MARKDOWN_MAX_BYTES) throw new Error("This file is too large to review.");
+      return { content: bytes.toString("utf8"), name, mtimeMs: info.mtimeMs };
+    }
     const sibling = { ...doc, absPath };
     const bytes = await this.readBytes(sibling, MARKDOWN_MAX_BYTES);
     // Check actual bytes too, including files that grew after stat or remote metadata.
     if (bytes.length > MARKDOWN_MAX_BYTES) throw new Error("This file is too large to review.");
-    const info = doc.hostId === null ? await stat(absPath) : null;
-    return { content: bytes.toString("utf8"), name, mtimeMs: info?.mtimeMs ?? null };
+    return { content: bytes.toString("utf8"), name, mtimeMs: null };
   }
 
   /**

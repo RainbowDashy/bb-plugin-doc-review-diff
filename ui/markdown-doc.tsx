@@ -54,6 +54,7 @@ export interface Point {
 }
 
 export interface MarkdownDiffOptions {
+  diffKey?: string;
   oldContent: string;
   hideRemoved: boolean;
   activeChangeIndex: number | null;
@@ -195,6 +196,7 @@ export function MarkdownDoc({
       ranges.current = new Map();
       setHighlights(instanceId, {});
       setPins([]);
+      onDetached(new Set());
       return;
     }
     const blockElements = [...element.querySelectorAll<HTMLElement>("[data-block]")];
@@ -462,6 +464,7 @@ export function MarkdownDoc({
       ) : null}
       {diff ? (
         <MarkdownDiffBlocks
+          diffKey={diff.diffKey}
           oldContent={diff.oldContent}
           newContent={content}
           assetBaseUrl={assetBaseUrl}

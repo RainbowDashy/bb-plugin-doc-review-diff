@@ -251,7 +251,7 @@ export class ReviewStore {
         if (changed) this.db.prepare(`UPDATE doc_revisions SET reason = ?, note = ? WHERE id = ?`).run(nextReason, nextNote, latest.id);
         return { revision: { ...latest, reason: nextReason, note: nextNote }, changed };
       }
-      const coalesce = reason === "auto" && latest?.reason === "auto" && now - latest.createdAt <= AUTO_COALESCE_WINDOW_MS;
+      const coalesce = reason === "auto" && latest?.reason === "auto" && now >= latest.createdAt && now - latest.createdAt <= AUTO_COALESCE_WINDOW_MS;
       if (coalesce && previous?.contentHash === contentHash) {
         this.db.prepare(`DELETE FROM doc_revisions WHERE id = ?`).run(latest.id);
         return { revision: previous, changed: true };

@@ -387,7 +387,7 @@ function DocPage({ docId }: { docId: string }) {
         <span className="min-w-0 truncate text-xs text-muted-foreground">{doc.absPath}</span>
       </div>
       <div className="min-h-0 flex-1">
-        <Workspace doc={doc} source={HOST_SOURCE} />
+        <Workspace key={doc.id} doc={doc} source={HOST_SOURCE} />
       </div>
     </div>
   );

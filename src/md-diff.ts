@@ -51,8 +51,12 @@ function sequenceDiff(a: readonly string[], b: readonly string[]): Step[] {
   return steps;
 }
 
+export function normalizeLineEndings(text: string): string {
+  return text.replace(/\r\n?/g, "\n");
+}
+
 function lines(text: string): string[] {
-  return text.replace(/\r\n/g, "\n").match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  return normalizeLineEndings(text).match(/[^\n]*\n|[^\n]+$/g) ?? [];
 }
 
 export function diffLines(oldText: string, newText: string): { ops: LineDiffOp[]; added: number; removed: number } {
@@ -124,12 +128,12 @@ function blockKind(text: string): string {
 }
 
 function blockTokens(block: MdBlock): Set<string> {
-  return new Set(tokenizeInline(block.markdown.normalize("NFKC").toLowerCase()).filter((t) => /[\p{L}\p{N}]/u.test(t)));
+  return new Set(tokenizeInline(block.rawMarkdown.normalize("NFKC").toLowerCase()).filter((t) => /[\p{L}\p{N}]/u.test(t)));
 }
 
 export function diffMarkdownBlocks(oldText: string, newText: string): MarkdownDiffResult {
   const a = splitBlocks(oldText), b = splitBlocks(newText);
-  const steps = sequenceDiff(a.map((x) => x.markdown.trim()), b.map((x) => x.markdown.trim()));
+  const steps = sequenceDiff(a.map((x) => x.rawMarkdown.trim()), b.map((x) => x.rawMarkdown.trim()));
   const blocks: DiffBlock[] = [];
   let changeIndex = 0;
   for (let at = 0; at < steps.length;) {
@@ -153,7 +157,7 @@ export function diffMarkdownBlocks(oldText: string, newText: string): MarkdownDi
     const similarities = new Float32Array(bounded ? n * m : 0);
     if (bounded) {
       const oldTokens = removed.map(blockTokens), newTokens = added.map(blockTokens);
-      const oldKinds = removed.map((x) => blockKind(x.markdown)), newKinds = added.map((x) => blockKind(x.markdown));
+      const oldKinds = removed.map((x) => blockKind(x.rawMarkdown)), newKinds = added.map((x) => blockKind(x.rawMarkdown));
       for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
         let similarity = 0;
         if (oldKinds[i] === newKinds[j]) {

@@ -8,13 +8,45 @@ interface TextIndex {
   offsets: number[];
 }
 
+function isDiffDelElement(node: Node | null): boolean {
+  return Boolean(
+    node &&
+      "hasAttribute" in node &&
+      typeof (node as Element).hasAttribute === "function" &&
+      (node as Element).hasAttribute("data-diff-del"),
+  );
+}
+
+/** True when `node` is or lies inside a `[data-diff-del]` deleted-diff element. */
+export function isInsideDeleted(node: Node | null): boolean {
+  let current: Node | null = node;
+  while (current) {
+    if (isDiffDelElement(current)) return true;
+    current = current.parentNode ?? null;
+  }
+  return false;
+}
+
+function collectLiveTextNodes(node: Node, out: Text[]): void {
+  if (isDiffDelElement(node)) return;
+  if (node.nodeType === 3) {
+    out.push(node as Text);
+    return;
+  }
+  const children = node.childNodes;
+  for (let i = 0; i < children.length; i += 1) {
+    collectLiveTextNodes(children[i]!, out);
+  }
+}
+
 function indexText(scopes: readonly Element[]): TextIndex {
   const index: TextIndex = { text: "", nodes: [], offsets: [] };
   let lastWasSpace = true;
   for (const scope of scopes) {
-    const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
-    let node = walker.nextNode() as Text | null;
-    while (node) {
+    if (isInsideDeleted(scope)) continue;
+    const textNodes: Text[] = [];
+    collectLiveTextNodes(scope, textNodes);
+    for (const node of textNodes) {
       const value = node.data;
       for (let offset = 0; offset < value.length; offset += 1) {
         const char = value[offset]!;
@@ -25,7 +57,6 @@ function indexText(scopes: readonly Element[]): TextIndex {
         index.offsets.push(offset);
         lastWasSpace = space;
       }
-      node = walker.nextNode() as Text | null;
     }
     if (!lastWasSpace) {
       // Block boundaries behave like whitespace in selections.
@@ -43,9 +74,70 @@ function collapse(text: string): string {
 }
 
 /**
+ * Extracts text from a DOM Range while skipping any text inside `[data-diff-del]`
+ * elements. Ensures selections across Rendered Diff blocks quote only the new
+ * document version.
+ */
+export function rangeTextExcludingDeleted(range: Range): string {
+  if (range.collapsed) return "";
+  const root = range.commonAncestorContainer;
+  if (!root || isInsideDeleted(root)) return "";
+
+  const { startContainer, startOffset, endContainer, endOffset } = range;
+  let started = false;
+  let done = false;
+  let out = "";
+
+  const walk = (node: Node, deleted: boolean): void => {
+    if (done) return;
+    if (node.nodeType === 3) {
+      const text = (node as Text).data ?? "";
+      const isStart = node === startContainer;
+      const isEnd = node === endContainer;
+      if (isStart && isEnd) {
+        if (!deleted) out += text.slice(startOffset, endOffset);
+        started = true;
+        done = true;
+        return;
+      }
+      if (isStart) {
+        started = true;
+        if (!deleted) out += text.slice(startOffset);
+        return;
+      }
+      if (isEnd) {
+        if (started && !deleted) out += text.slice(0, endOffset);
+        done = true;
+        return;
+      }
+      if (started && !deleted) out += text;
+      return;
+    }
+
+    const isStart = node === startContainer;
+    const isEnd = node === endContainer;
+    const nextDeleted = deleted || isDiffDelElement(node);
+    const children = node.childNodes;
+    for (let i = 0; i <= children.length; i += 1) {
+      if (isStart && i === startOffset) started = true;
+      if (isEnd && i === endOffset) {
+        done = true;
+        break;
+      }
+      if (i < children.length && !done) {
+        walk(children[i]!, nextDeleted);
+      }
+    }
+  };
+
+  walk(root, false);
+  return out;
+}
+
+/**
  * Finds `quote` inside `scopes` and returns a DOM range over it. When the
  * quote occurs more than once, the occurrence whose preceding text ends with
- * `prefix` wins.
+ * `prefix` wins. Text inside `[data-diff-del]` elements is ignored.
  */
 export function findQuoteRange(
   scopes: readonly Element[],
@@ -94,8 +186,8 @@ export function contextAround(
   after.setStart(range.endContainer, range.endOffset);
   after.setEnd(endScope, endScope.childNodes.length);
   return {
-    prefix: collapse(before.toString()).slice(-60),
-    suffix: collapse(after.toString()).slice(0, 60),
+    prefix: collapse(rangeTextExcludingDeleted(before)).slice(-60),
+    suffix: collapse(rangeTextExcludingDeleted(after)).slice(0, 60),
   };
 }
 

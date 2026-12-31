@@ -1,6 +1,7 @@
 // Markdown view: renders the file block by block with bb's own Markdown
-// component, turns a text selection into a line-anchored comment, and marks
-// existing comments with highlights and numbered pins in the margin.
+// component (or inline Track Changes blocks in Diff mode), turns a text
+// selection into a line-anchored comment, and marks existing comments with
+// highlights and numbered pins in the margin.
 import {
   memo,
   useCallback,
@@ -18,22 +19,48 @@ import { Markdown } from "@get-bb/plugin-sdk/app";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 import { defineMessages, useMessages } from "@/lib/i18n";
+import type { MarkdownDiffResult } from "../src/md-diff";
 import type { Anchor, ReviewComment } from "../src/types";
 import { countWords } from "./labels";
+import { MarkdownDiffBlocks } from "./markdown-diff-blocks";
 import { findHeading, narrowLines, rewriteImages, splitBlocks, type MdBlock } from "./md-blocks";
 import { isCommentShortcut, SelectionMenu } from "./selection-menu";
 import {
   clearHighlights,
   contextAround,
   findQuoteRange,
+  rangeTextExcludingDeleted,
   setHighlights,
 } from "./text-ranges";
 
-const messages = defineMessages({ empty: "This file is empty." }, { empty: "Файл пустой." });
+const messages = defineMessages(
+  {
+    empty: "This file is empty.",
+    comment: "Comment",
+    historicalNote:
+      "Comparing two historical snapshots — switch target to Current to add or view inline comments.",
+  },
+  {
+    empty: "Файл пустой.",
+    comment: "Комментировать",
+    historicalNote:
+      "Сравнение двух прошлых снимков — переключите цель на «Текущая», чтобы добавлять или видеть комментарии в тексте.",
+  },
+);
 
 export interface Point {
   top: number;
   left: number;
+}
+
+export interface MarkdownDiffOptions {
+  oldContent: string;
+  hideRemoved: boolean;
+  activeChangeIndex: number | null;
+  activeChangeRequest: number;
+  diffResult?: MarkdownDiffResult;
+  /** True when the diff target is a historical snapshot rather than the live file. */
+  readOnly?: boolean;
 }
 
 interface SelectionCandidate {
@@ -83,6 +110,7 @@ export function MarkdownDoc({
   content,
   assetBaseUrl,
   linkDocument,
+  diff,
   comments,
   activeId,
   scrollRequest,
@@ -99,6 +127,7 @@ export function MarkdownDoc({
   content: string;
   assetBaseUrl: string | null;
   linkDocument?: MarkdownDocument;
+  diff?: MarkdownDiffOptions;
   comments: ReviewComment[];
   activeId: string | null;
   /** Changes when the list asks to scroll to the active comment. */
@@ -116,18 +145,25 @@ export function MarkdownDoc({
   const t = useMessages(messages);
   const words = useMessages(countWords);
   const root = useRef<HTMLDivElement>(null);
+  const readOnly = Boolean(diff?.readOnly);
   const blocks = useMemo(() => {
+    if (diff) return [];
     return splitBlocks(content).map((block) => ({
       ...block,
       markdown: rewriteImages(block.markdown, assetBaseUrl),
     }));
-  }, [content, assetBaseUrl]);
+  }, [content, assetBaseUrl, diff]);
   const sourceLines = useMemo(() => content.replace(/\r\n?/g, "\n").split("\n"), [content]);
 
   const [selection, setSelection] = useState<SelectionCandidate | null>(null);
   const [pins, setPins] = useState<Pin[]>([]);
   const [layoutTick, setLayoutTick] = useState(0);
   const ranges = useRef(new Map<string, Range>());
+
+  // Clear selection button if we switch into historical read-only diff.
+  useEffect(() => {
+    if (readOnly) setSelection(null);
+  }, [readOnly]);
 
   // Re-measure when the rendered DOM or the panel width changes.
   useEffect(() => {
@@ -155,6 +191,12 @@ export function MarkdownDoc({
   useLayoutEffect(() => {
     const element = root.current;
     if (!element) return;
+    if (readOnly) {
+      ranges.current = new Map();
+      setHighlights(instanceId, {});
+      setPins([]);
+      return;
+    }
     const blockElements = [...element.querySelectorAll<HTMLElement>("[data-block]")];
     const found = new Map<string, Range>();
     const detached = new Set<string>();
@@ -199,7 +241,19 @@ export function MarkdownDoc({
       });
     setPins(nextPins);
     onDetached(detached);
-  }, [comments, activeId, pendingRange, layoutTick, blocks, instanceId, onDetached]);
+  }, [
+    comments,
+    activeId,
+    pendingRange,
+    layoutTick,
+    content,
+    blocks,
+    diff?.oldContent,
+    diff?.hideRemoved,
+    readOnly,
+    instanceId,
+    onDetached,
+  ]);
 
   // Scroll the active comment into view when the list asks for it.
   useEffect(() => {
@@ -219,14 +273,34 @@ export function MarkdownDoc({
     }
   }, [scrollRequest]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Scroll the active diff change into view when the user navigates with Prev/Next.
+  const activeChangeRequest = diff?.activeChangeRequest ?? 0;
+  const activeChangeIndex = diff?.activeChangeIndex ?? null;
+  useEffect(() => {
+    if (!activeChangeRequest || activeChangeIndex === null) return;
+    const element = root.current;
+    const container = scroller.current;
+    if (!element || !container) return;
+    const target = element.querySelector<HTMLElement>(`[data-diff-change="${activeChangeIndex}"]`);
+    if (!target) return;
+    const rect = target.getBoundingClientRect();
+    const box = container.getBoundingClientRect();
+    const visible = box.height * (1 - coveredBottom);
+    container.scrollTo({
+      top: Math.max(0, container.scrollTop + rect.top - box.top - visible / 4),
+      behavior: coveredBottom > 0 ? "auto" : "smooth",
+    });
+  }, [activeChangeRequest, activeChangeIndex]); // eslint-disable-line react-hooks/exhaustive-deps
+
   /** The comment a selection inside this view would create, or null. */
   const computeSelection = useCallback((): SelectionCandidate | null => {
+    if (readOnly) return null;
     const element = root.current;
     const current = window.getSelection();
     if (!element || !current || current.rangeCount === 0 || current.isCollapsed) return null;
     const range = current.getRangeAt(0);
     if (!element.contains(range.commonAncestorContainer)) return null;
-    const quote = range.toString().trim();
+    const quote = rangeTextExcludingDeleted(range).trim();
     const startBlock = closestBlock(range.startContainer);
     const endBlock = closestBlock(range.endContainer);
     if (!quote || !startBlock || !endBlock) return null;
@@ -254,7 +328,7 @@ export function MarkdownDoc({
       },
       range: range.cloneRange(),
     };
-  }, [sourceLines]);
+  }, [sourceLines, readOnly]);
 
   const hideButton = useRef(0);
   const readSelection = useCallback(() => {
@@ -314,6 +388,7 @@ export function MarkdownDoc({
 
   // A click on highlighted text selects its comment.
   const onClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (readOnly) return;
     const current = window.getSelection();
     if (current && !current.isCollapsed) return;
     const caret = caretRangeAt(event.clientX, event.clientY);
@@ -364,6 +439,15 @@ export function MarkdownDoc({
       onClickCapture={onClickCapture}
       onContextMenu={onContextMenu}
     >
+      {readOnly ? (
+        <div
+          data-diff-del=""
+          className="mb-4 flex items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground"
+        >
+          <Icon name="Info" className="size-3.5 shrink-0" />
+          <span>{t.historicalNote}</span>
+        </div>
+      ) : null}
       {menu ? (
         <SelectionMenu
           top={menu.top}
@@ -376,34 +460,46 @@ export function MarkdownDoc({
           }}
         />
       ) : null}
-      {blocks.length === 0 ? (
+      {diff ? (
+        <MarkdownDiffBlocks
+          oldContent={diff.oldContent}
+          newContent={content}
+          assetBaseUrl={assetBaseUrl}
+          linkDocument={linkDocument}
+          hideRemoved={diff.hideRemoved}
+          activeChangeIndex={diff.activeChangeIndex}
+          diffResult={diff.diffResult}
+        />
+      ) : blocks.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t.empty}</p>
       ) : (
         blocks.map((block) => <Block key={`${block.start}:${block.markdown.length}`} block={block} linkDocument={linkDocument} />)
       )}
-      {pins.map((pin) => (
-        <button
-          key={pin.id}
-          type="button"
-          onClick={(event) => {
-            event.stopPropagation();
-            onSelectComment(pin.id);
-          }}
-          className={cn(
-            "absolute left-2 inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-semibold shadow-sm",
-            pin.id === activeId
-              ? "bg-primary text-primary-foreground ring-2 ring-primary/40"
-              : pin.status === "resolved"
-                ? "bg-muted text-muted-foreground"
-                : "bg-primary/85 text-primary-foreground",
-          )}
-          style={{ top: pin.top }}
-          aria-label={words.pin(pin.seq)}
-        >
-          {pin.seq}
-        </button>
-      ))}
-      {selection && !composer ? (
+      {!readOnly
+        ? pins.map((pin) => (
+            <button
+              key={pin.id}
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onSelectComment(pin.id);
+              }}
+              className={cn(
+                "absolute left-2 inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-semibold shadow-sm",
+                pin.id === activeId
+                  ? "bg-primary text-primary-foreground ring-2 ring-primary/40"
+                  : pin.status === "resolved"
+                    ? "bg-muted text-muted-foreground"
+                    : "bg-primary/85 text-primary-foreground",
+              )}
+              style={{ top: pin.top }}
+              aria-label={words.pin(pin.seq)}
+            >
+              {pin.seq}
+            </button>
+          ))
+        : null}
+      {!readOnly && selection && !composer ? (
         <button
           type="button"
           className="absolute z-10 inline-flex items-center gap-1.5 rounded-md border border-border bg-popover px-2.5 py-1 text-xs font-medium text-popover-foreground shadow-md hover:bg-accent"
@@ -416,10 +512,10 @@ export function MarkdownDoc({
           }}
         >
           <Icon name="MessageSquarePlus" className="size-3.5" />
-          Comment
+          {t.comment}
         </button>
       ) : null}
-      {composer && composerPoint ? (
+      {!readOnly && composer && composerPoint ? (
         <div
           className="absolute z-20 w-[min(22rem,calc(100%-1rem))]"
           style={{

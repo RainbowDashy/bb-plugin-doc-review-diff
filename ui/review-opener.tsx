@@ -46,12 +46,28 @@ import { CommentList, type CommentActions } from "./comment-list";
 import { HtmlDoc } from "./html-doc";
 import { htmlFileLink } from "./html-links";
 import { MarkdownDoc, type MarkdownDocument, type Point } from "./markdown-doc";
+import { MarkdownSourceDiff } from "./markdown-source-diff";
 import { documentRoot } from "./md-blocks";
 import { PagesDoc, type PageMode } from "./pages-doc";
+import {
+  RevisionBar,
+  type BaselineSelection,
+  type ResolvedBaseline,
+  type TargetSelection,
+} from "./revision-bar";
+import { formatRevisionTime, pickDefaultBaseline } from "./revision-format";
 import { DownloadMenu, SharedBanner, useShared } from "./share-ui";
 import { SheetDoc } from "./sheet-doc";
 import { countWords, placeWords } from "./labels";
-import { errorText, rawErrorText, useComments, useReviewDoc, useReviewRpc } from "./use-review";
+import {
+  errorText,
+  rawErrorText,
+  useComments,
+  useRevisions,
+  useReviewDoc,
+  useReviewRpc,
+} from "./use-review";
+import { diffMarkdownBlocks } from "../src/md-diff";
 
 /** Below this panel width the comment list becomes a bottom sheet. */
 const WIDE_MIN_PX = 760;
@@ -141,6 +157,17 @@ const messages = defineMessages(
     couldNotOpen: (reason: string) => `Doc Review could not open this file: ${reason}`,
     linkOutside: "This link points outside the document's folder, so Doc Review does not open it.",
     linkNotOpened: "bb could not open this file in its preview.",
+    mdViewMode: "Markdown view",
+    mdRead: "Read",
+    mdDiff: "Diff",
+    mdSource: "Source",
+    mdReadTitle: "Read rendered Markdown",
+    mdDiffTitle: "Compare changes inline on rendered Markdown",
+    mdSourceTitle: "Compare raw Markdown source lines",
+    couldNotLoadCompare: "Could not load comparison version.",
+    loadingCompare: "Loading comparison…",
+    snapshotSaved: "Saved snapshot",
+    snapshotSkipped: "File is too large to snapshot.",
   },
   {
     tools: (tool) => ({ pen: "Перо", line: "Линия", arrow: "Стрелка", rect: "Рамка" })[tool],
@@ -210,6 +237,17 @@ const messages = defineMessages(
     couldNotOpen: (reason) => `Doc Review не смог открыть файл: ${reason}`,
     linkOutside: "Ссылка ведёт за пределы папки документа, Doc Review её не открывает.",
     linkNotOpened: "bb не смог открыть этот файл в просмотре.",
+    mdViewMode: "Режим просмотра Markdown",
+    mdRead: "Чтение",
+    mdDiff: "Изменения",
+    mdSource: "Исходник",
+    mdReadTitle: "Читать отформатированный Markdown",
+    mdDiffTitle: "Смотреть изменения прямо в тексте",
+    mdSourceTitle: "Сравнить исходный код Markdown построчно",
+    couldNotLoadCompare: "Не удалось загрузить версию для сравнения.",
+    loadingCompare: "Загружаем версию…",
+    snapshotSaved: "Снимок сохранён",
+    snapshotSkipped: "Файл слишком большой для снимка.",
   },
 );
 
@@ -250,12 +288,86 @@ function useWidth(element: RefObject<HTMLElement | null>): number {
 }
 
 type Content =
-  | { kind: "md"; version: string; content: string; assetBaseUrl: string | null }
+  | { kind: "md"; version: string; content: string; contentHash: string; assetBaseUrl: string | null }
   | { kind: "pages"; version: string; pages: PageInfo[] }
   | { kind: "needs-libreoffice"; missing: NeedsLibreOfficeResult }
   | { kind: "sheet"; version: string; workbook: WorkbookSummary; sheet: SheetData }
   | { kind: "html"; version: string; url: string }
   | { kind: "web"; version: string };
+
+type MdViewMode = "read" | "diff" | "source";
+
+type CompareRpcTarget =
+  | { kind: "revision"; revisionId: string }
+  | { kind: "sibling"; name: string };
+
+/** Lazily fetches a revision or sibling Markdown file, guarding against stale responses. */
+function useCompareText(
+  docId: string,
+  enabled: boolean,
+  target: CompareRpcTarget | null,
+  retryCount: number,
+  siblingVersion = "",
+) {
+  const rpc = useReviewRpc();
+  const [state, setState] = useState<{
+    key: string;
+    content: string | null;
+    label: string | null;
+    loading: boolean;
+    error: string | null;
+  }>({ key: "", content: null, label: null, loading: false, error: null });
+  const latest = useRef(0);
+
+  const targetKey = !enabled || !target
+    ? ""
+    : target.kind === "revision"
+      ? `rev:${target.revisionId}:${retryCount}`
+      : `sib:${target.name}:${siblingVersion}:${retryCount}`;
+
+  useEffect(() => {
+    if (!enabled || !target) {
+      latest.current += 1;
+      setState({ key: "", content: null, label: null, loading: false, error: null });
+      return;
+    }
+    const request = ++latest.current;
+    setState((prev) => ({
+      key: targetKey,
+      content: prev.key === targetKey ? prev.content : null,
+      label: prev.key === targetKey ? prev.label : null,
+      loading: true,
+      error: null,
+    }));
+    rpc.call("doc.compareContent", { docId, target }).then(
+      (result) => {
+        if (request !== latest.current) return;
+        setState({
+          key: targetKey,
+          content: result.content,
+          label: result.label,
+          loading: false,
+          error: null,
+        });
+      },
+      (cause: unknown) => {
+        if (request !== latest.current) return;
+        setState({
+          key: targetKey,
+          content: null,
+          label: null,
+          loading: false,
+          error: errorText(cause),
+        });
+      },
+    );
+    return () => {
+      latest.current += 1;
+    };
+  }, [rpc, docId, enabled, targetKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return state;
+}
 
 /** Loads the document body for the current version; keeps the last one while reloading. */
 function useDocContent(doc: ReviewDoc) {
@@ -551,11 +663,25 @@ export function Workspace({
 
   const { comments, error: commentsError, refetch, setComments } = useComments(doc.id);
   const { content, error: contentError, onStale, retry } = useDocContent(doc);
+  const { revisions, siblings, refetch: refetchRevisions } = useRevisions(
+    doc.id,
+    doc.kind === "md",
+    doc.version,
+  );
   const links = useDocLinks(doc);
   const paged = isPaged(doc.kind);
   // The classic view is the browser's own PDF viewer: search, zoom, print.
   const [classic, setClassic] = useState(false);
   const showClassic = classic && paged && !touchOnly && Boolean(links?.document);
+  const [mdView, setMdView] = useState<MdViewMode>("read");
+  const [hideRemoved, setHideRemoved] = useState(false);
+  const [sourceView, setSourceView] = useState<"unified" | "split">("unified");
+  const [baselineSelection, setBaselineSelection] = useState<BaselineSelection>({ kind: "auto" });
+  const [targetSelection, setTargetSelection] = useState<TargetSelection>({ kind: "current" });
+  const [activeChangeIndex, setActiveChangeIndex] = useState<number | null>(null);
+  const [activeChangeRequest, setActiveChangeRequest] = useState(0);
+  const [compareRetry, setCompareRetry] = useState(0);
+  const [savingSnapshot, setSavingSnapshot] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [scrollRequest, setScrollRequest] = useState(0);
   const [pending, setPending] = useState<{
@@ -581,6 +707,159 @@ export function Workspace({
   const coveredBottom = !wide && listOpen ? SHEET_SHARE : 0;
   const drafts = list.filter((comment) => comment.status === "draft");
   const needsYou = list.filter((comment) => comment.status === "replied").length;
+
+  const isMd = doc.kind === "md" && content?.kind === "md";
+  const currentHash = content?.kind === "md" ? content.contentHash : null;
+  const defaultBaseline = useMemo(
+    () => pickDefaultBaseline(revisions, currentHash),
+    [revisions, currentHash],
+  );
+
+  // Reset per-document Markdown comparison state if the workspace switches docId.
+  const prevDocId = useRef(doc.id);
+  useEffect(() => {
+    if (prevDocId.current === doc.id) return;
+    prevDocId.current = doc.id;
+    setMdView("read");
+    setBaselineSelection({ kind: "auto" });
+    setTargetSelection({ kind: "current" });
+    setActiveChangeIndex(null);
+  }, [doc.id]);
+
+  const resolvedBaseline: ResolvedBaseline = useMemo(() => {
+    if (baselineSelection.kind === "auto") {
+      return defaultBaseline ? { kind: "revision", revisionId: defaultBaseline.id } : null;
+    }
+    if (baselineSelection.kind === "sibling") return baselineSelection;
+    if (revisions.length > 0 && !revisions.some((rev) => rev.id === baselineSelection.revisionId)) {
+      return defaultBaseline ? { kind: "revision", revisionId: defaultBaseline.id } : null;
+    }
+    return baselineSelection;
+  }, [baselineSelection, defaultBaseline, revisions]);
+
+  const resolvedTarget: TargetSelection = useMemo(() => {
+    if (targetSelection.kind === "current") return targetSelection;
+    if (revisions.length > 0 && !revisions.some((rev) => rev.id === targetSelection.revisionId)) {
+      return { kind: "current" };
+    }
+    return targetSelection;
+  }, [targetSelection, revisions]);
+
+  const siblingMtime = useMemo(() => {
+    if (resolvedBaseline?.kind !== "sibling") return "";
+    const found = siblings.find((item) => item.name === resolvedBaseline.name);
+    return String(found?.mtimeMs ?? "");
+  }, [resolvedBaseline, siblings]);
+
+  const compareEnabled = isMd && mdView !== "read";
+  const baselineSide = useCompareText(
+    doc.id,
+    compareEnabled,
+    resolvedBaseline,
+    compareRetry,
+    siblingMtime,
+  );
+  const targetRpcTarget = resolvedTarget.kind === "revision" ? resolvedTarget : null;
+  const targetSide = useCompareText(doc.id, compareEnabled, targetRpcTarget, compareRetry);
+
+  const liveMdContent = content?.kind === "md" ? content.content : null;
+  const compareNewContent = resolvedTarget.kind === "current" ? liveMdContent : targetSide.content;
+  const compareOldContent = resolvedBaseline ? baselineSide.content : compareNewContent;
+  const loadingCompare =
+    (resolvedBaseline !== null && baselineSide.loading) ||
+    (resolvedTarget.kind === "revision" && targetSide.loading);
+  const compareError = baselineSide.error ?? targetSide.error;
+
+  const diffResult = useMemo(() => {
+    if (!compareEnabled || compareOldContent === null || compareNewContent === null) return null;
+    return diffMarkdownBlocks(compareOldContent, compareNewContent);
+  }, [compareEnabled, compareOldContent, compareNewContent]);
+
+  const changeCount = diffResult?.stats.changeCount ?? 0;
+
+  useEffect(() => {
+    setActiveChangeIndex((current) => {
+      if (changeCount === 0) return null;
+      if (current !== null && current >= changeCount) return null;
+      return current;
+    });
+  }, [changeCount, resolvedBaseline, resolvedTarget]);
+
+  // Clear pending text-selection composer when entering Source mode or historical comparison.
+  useEffect(() => {
+    if (mdView === "source" || resolvedTarget.kind !== "current") {
+      setPending((cur) => (cur?.anchor.kind === "md-text" ? null : cur));
+    }
+  }, [mdView, resolvedTarget.kind]);
+
+  const allRevisionTimestamps = useMemo(() => revisions.map((rev) => rev.createdAt), [revisions]);
+  const revById = useMemo(() => new Map(revisions.map((rev) => [rev.id, rev])), [revisions]);
+
+  const oldDiffLabel = useMemo(() => {
+    if (resolvedBaseline?.kind === "sibling") return resolvedBaseline.name;
+    if (resolvedBaseline?.kind === "revision") {
+      const rev = revById.get(resolvedBaseline.revisionId);
+      if (rev) return `${doc.name} (${formatRevisionTime(rev.createdAt, allRevisionTimestamps)})`;
+    }
+    return doc.name;
+  }, [resolvedBaseline, revById, allRevisionTimestamps, doc.name]);
+
+  const newDiffLabel = useMemo(() => {
+    if (resolvedTarget.kind === "revision") {
+      const rev = revById.get(resolvedTarget.revisionId);
+      if (rev) return `${doc.name} (${formatRevisionTime(rev.createdAt, allRevisionTimestamps)})`;
+    }
+    return doc.name;
+  }, [resolvedTarget, revById, allRevisionTimestamps, doc.name]);
+
+  const diffBadge = useMemo(() => {
+    if (!defaultBaseline) return null;
+    if (diffResult && baselineSelection.kind === "auto" && resolvedTarget.kind === "current") {
+      return { added: diffResult.stats.added, removed: diffResult.stats.removed };
+    }
+    const latest = revisions[0];
+    const previous = revisions[1];
+    if (
+      latest &&
+      previous &&
+      currentHash !== null &&
+      latest.contentHash === currentHash &&
+      previous.id === defaultBaseline.id
+    ) {
+      return { added: latest.linesAdded, removed: latest.linesRemoved };
+    }
+    return { dotOnly: true as const };
+  }, [defaultBaseline, diffResult, baselineSelection.kind, resolvedTarget.kind, revisions, currentHash]);
+
+  const goPrevChange = useCallback(() => {
+    if (changeCount === 0) return;
+    setActiveChangeIndex((current) =>
+      current === null ? changeCount - 1 : (current - 1 + changeCount) % changeCount,
+    );
+    setActiveChangeRequest((value) => value + 1);
+  }, [changeCount]);
+
+  const goNextChange = useCallback(() => {
+    if (changeCount === 0) return;
+    setActiveChangeIndex((current) => (current === null ? 0 : (current + 1) % changeCount));
+    setActiveChangeRequest((value) => value + 1);
+  }, [changeCount]);
+
+  const saveSnapshot = useCallback(async () => {
+    if (savingSnapshot) return;
+    setSavingSnapshot(true);
+    try {
+      const result = await rpc.call("doc.snapshot", { docId: doc.id });
+      refetchRevisions();
+      const now = messagesNow(messages);
+      if (result.revision) toast.success(now.snapshotSaved);
+      else toast.info(now.snapshotSkipped);
+    } catch (cause) {
+      toast.error(errorText(cause));
+    } finally {
+      setSavingSnapshot(false);
+    }
+  }, [rpc, doc.id, savingSnapshot, refetchRevisions]);
 
   const onDetached = useCallback((ids: Set<string>) => {
     setDetached((current) =>
@@ -860,23 +1139,63 @@ export function Workspace({
       onOpenFile={openFileLink}
     />
   ) : content.kind === "md" ? (
-    <MarkdownDoc
-      instanceId={instanceId}
-      content={content.content}
-      assetBaseUrl={content.assetBaseUrl}
-      linkDocument={linkDocument}
-      comments={list}
-      activeId={activeId}
-      scrollRequest={scrollRequest}
-      scroller={scroller}
-      coveredBottom={coveredBottom}
-      pendingRange={pending?.range ?? null}
-      composer={composer}
-      composerPoint={pending?.point ?? null}
-      onRequestComment={requestComment}
-      onSelectComment={selectFromDoc}
-      onDetached={onDetached}
-    />
+    mdView === "source" ? (
+      <MarkdownSourceDiff
+        oldContent={compareOldContent ?? ""}
+        newContent={compareNewContent ?? content.content}
+        oldLabel={oldDiffLabel}
+        newLabel={newDiffLabel}
+        filePath={doc.name}
+        view={sourceView}
+        hasBaseline={resolvedBaseline !== null}
+        loading={loadingCompare && (compareOldContent === null || compareNewContent === null)}
+        error={compareError}
+        onRetry={() => setCompareRetry((value) => value + 1)}
+      />
+    ) : mdView === "diff" && compareError ? (
+      <Centered>
+        <p className="text-foreground">{t.couldNotLoadCompare}</p>
+        <p className="max-w-md text-xs">{compareError}</p>
+        <Button type="button" variant="outline" size="sm" onClick={() => setCompareRetry((value) => value + 1)}>
+          {t.tryAgain}
+        </Button>
+      </Centered>
+    ) : mdView === "diff" && (loadingCompare || compareOldContent === null || compareNewContent === null) ? (
+      <Centered>
+        <Icon name="Loading" className="size-5 animate-spin" />
+        <p>{t.loadingCompare}</p>
+      </Centered>
+    ) : (
+      <MarkdownDoc
+        instanceId={instanceId}
+        content={mdView === "diff" && compareNewContent !== null ? compareNewContent : content.content}
+        assetBaseUrl={content.assetBaseUrl}
+        linkDocument={linkDocument}
+        diff={
+          mdView === "diff" && compareOldContent !== null
+            ? {
+                oldContent: compareOldContent,
+                hideRemoved,
+                activeChangeIndex,
+                activeChangeRequest,
+                diffResult: diffResult ?? undefined,
+                readOnly: resolvedTarget.kind !== "current",
+              }
+            : undefined
+        }
+        comments={list}
+        activeId={activeId}
+        scrollRequest={scrollRequest}
+        scroller={scroller}
+        coveredBottom={coveredBottom}
+        pendingRange={pending?.range ?? null}
+        composer={composer}
+        composerPoint={pending?.point ?? null}
+        onRequestComment={requestComment}
+        onSelectComment={selectFromDoc}
+        onDetached={onDetached}
+      />
+    )
   ) : (
     <PagesDoc
       docId={doc.id}
@@ -905,10 +1224,66 @@ export function Workspace({
   const isHtml = content?.kind === "html";
   // Pages switch between text, areas, and drawing; HTML between text, elements, and drawing.
   const hasModes = hasPages || isHtml;
+  const hasMdModes = doc.kind === "md" && content?.kind === "md";
+  const hasAnyModes = hasModes || hasMdModes;
   const ownScroll = content?.kind === "sheet" || isHtml || showClassic;
   return (
     <div ref={root} className="relative flex h-full min-h-0 flex-col bg-background">
       <div className={cn("flex shrink-0 items-center border-b border-border py-2", compact ? "gap-1 px-2" : "gap-2 px-3")}>
+        {hasMdModes ? (
+          <div className="flex rounded-md border border-border p-0.5" role="group" aria-label={t.mdViewMode}>
+            {(
+              [
+                ["read", t.mdRead, t.mdReadTitle, "FileText"],
+                ["diff", t.mdDiff, t.mdDiffTitle, "FileDiff"],
+                ["source", t.mdSource, t.mdSourceTitle, "Code"],
+              ] as const
+            ).map(([value, label, title, icon]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={mdView === value}
+                onClick={() => setMdView(value)}
+                title={title}
+                className={cn(
+                  "relative inline-flex h-7 items-center gap-1.5 rounded-[5px] px-2 text-xs",
+                  mdView === value
+                    ? "bg-accent text-accent-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <Icon name={icon} className="size-3.5" />
+                {roomy ? label : <span className="sr-only">{label}</span>}
+                {value === "diff" && diffBadge ? (
+                  "dotOnly" in diffBadge ? (
+                    <span
+                      className="size-1.5 rounded-full bg-emerald-500"
+                      aria-hidden
+                    />
+                  ) : roomy && (diffBadge.added > 0 || diffBadge.removed > 0) ? (
+                    <span className="inline-flex items-center gap-0.5 text-[10px] font-medium tabular-nums">
+                      {diffBadge.added > 0 ? (
+                        <span className="text-emerald-600 dark:text-emerald-400">
+                          +{diffBadge.added}
+                        </span>
+                      ) : null}
+                      {diffBadge.removed > 0 ? (
+                        <span className="text-rose-600 dark:text-rose-400">
+                          -{diffBadge.removed}
+                        </span>
+                      ) : null}
+                    </span>
+                  ) : (
+                    <span
+                      className="size-1.5 rounded-full bg-emerald-500"
+                      aria-hidden
+                    />
+                  )
+                ) : null}
+              </button>
+            ))}
+          </div>
+        ) : null}
         {hasModes ? (
           <div className="flex rounded-md border border-border p-0.5" role="group" aria-label={t.selectionMode}>
             {(["text", "area", "draw"] as const).map((value) => {
@@ -1024,10 +1399,35 @@ export function Workspace({
           count={drafts.length}
           canSendHere={Boolean(threadId)}
           busy={sending}
-          compact={compact || (hasModes && !roomy)}
+          compact={compact || (hasAnyModes && !roomy)}
           onSend={(target) => void send(target)}
         />
       </div>
+      {hasMdModes && mdView !== "read" ? (
+        <RevisionBar
+          viewMode={mdView}
+          revisions={revisions}
+          siblings={siblings}
+          currentHash={currentHash}
+          resolvedBaseline={resolvedBaseline}
+          targetSelection={resolvedTarget}
+          stats={diffResult?.stats ?? null}
+          loadingCompare={loadingCompare}
+          activeChangeIndex={activeChangeIndex}
+          hideRemoved={hideRemoved}
+          sourceView={sourceView}
+          savingSnapshot={savingSnapshot}
+          compact={compact}
+          roomy={roomy}
+          onSelectBaseline={setBaselineSelection}
+          onSelectTarget={setTargetSelection}
+          onPrevChange={goPrevChange}
+          onNextChange={goNextChange}
+          onToggleHideRemoved={() => setHideRemoved((value) => !value)}
+          onChangeSourceView={setSourceView}
+          onSaveSnapshot={() => void saveSnapshot()}
+        />
+      ) : null}
       {shared ? (
         <SharedBanner
           doc={doc}

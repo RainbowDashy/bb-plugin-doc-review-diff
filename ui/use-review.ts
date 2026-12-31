@@ -8,7 +8,7 @@ import {
   type PluginFileOpenerSource,
 } from "@get-bb/plugin-sdk/app";
 import type { RpcContract } from "../src/contract";
-import type { ReviewComment, ReviewDoc } from "../src/types";
+import type { DocRevisionMeta, ReviewComment, ReviewDoc, SiblingFile } from "../src/types";
 import { localizeError } from "./labels";
 
 /** How often an open panel checks whether the file changed on disk. */
@@ -133,4 +133,68 @@ export function useComments(docId: string | null) {
   }, [connection, refetch]);
 
   return { comments, error, refetch, setComments };
+}
+
+export function useRevisions(docId: string | null, enabled: boolean, docVersion: string) {
+  const rpc = useReviewRpc();
+  const [revisions, setRevisions] = useState<DocRevisionMeta[]>([]);
+  const [siblings, setSiblings] = useState<SiblingFile[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const latest = useRef(0);
+  const prevDocId = useRef<string | null>(null);
+
+  const refetch = useCallback(() => {
+    if (!enabled || !docId) return;
+    const request = ++latest.current;
+    setLoading(true);
+    rpc
+      .call("doc.revisions", { docId })
+      .then(
+        (result) => {
+          if (request !== latest.current) return;
+          setRevisions(result.revisions);
+          setSiblings(result.siblings);
+          setError(null);
+        },
+        (cause: unknown) => {
+          if (request !== latest.current) return;
+          setError(errorText(cause));
+        },
+      )
+      .finally(() => {
+        if (request === latest.current) setLoading(false);
+      });
+  }, [rpc, docId, enabled]);
+
+  useEffect(() => {
+    if (prevDocId.current !== docId) {
+      prevDocId.current = docId;
+      setRevisions([]);
+      setSiblings([]);
+      setError(null);
+    }
+    if (!enabled || !docId) {
+      latest.current += 1;
+      setLoading(false);
+      return;
+    }
+    refetch();
+  }, [refetch, docId, enabled, docVersion]);
+
+  useRealtime("revisions-changed", (payload: unknown) => {
+    if (!enabled || !docId) return;
+    const ids = (payload as { docIds?: unknown } | null)?.docIds;
+    if (!Array.isArray(ids) || ids.includes(docId)) refetch();
+  });
+
+  const connection = useRealtimeConnectionState();
+  const seenConnected = useRef(false);
+  useEffect(() => {
+    if (connection !== "connected") return;
+    if (seenConnected.current && enabled && docId) refetch();
+    seenConnected.current = true;
+  }, [connection, refetch, enabled, docId]);
+
+  return { revisions, siblings, loading, error, refetch };
 }

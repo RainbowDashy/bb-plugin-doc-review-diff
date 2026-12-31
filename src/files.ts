@@ -1,13 +1,14 @@
 // Where a document lives and how to read it. Files on the bb server's own
 // machine are read from disk; files on other machines go through bb.sdk.files
 // and, for rendering, are copied into the plugin's cache.
-import { readFile, stat } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { z } from "zod";
 import type { openerSourceSchema } from "./contract.js";
 import type { DocRow } from "./store.js";
+import type { SiblingFile } from "./types.js";
 
 export type OpenerSource = z.infer<typeof openerSourceSchema>;
 
@@ -211,6 +212,42 @@ export class DocFiles {
     return file.contentEncoding === "base64"
       ? Buffer.from(file.content, "base64").toString("utf8")
       : file.content;
+  }
+
+  async listSiblingMarkdown(doc: DocRow): Promise<SiblingFile[]> {
+    const parent = path.posix.dirname(normalizeAbsolute(doc.absPath));
+    const ownName = path.posix.basename(normalizeAbsolute(doc.absPath));
+    const eligible = (name: string) => /\.(md|markdown)$/i.test(name) &&
+      (isWindowsPath(doc.absPath) ? name.toLowerCase() !== ownName.toLowerCase() : name !== ownName);
+    let siblings: SiblingFile[];
+    if (doc.hostId === null) {
+      const names = await readdir(parent);
+      const entries = await Promise.all(names.filter(eligible).map(async (name) => {
+        const info = await stat(path.posix.join(parent, name)).catch(() => null);
+        return info?.isFile() ? { name, mtimeMs: info.mtimeMs } : null;
+      }));
+      siblings = entries.filter((entry): entry is SiblingFile & { mtimeMs: number } => entry !== null);
+    } else {
+      const listing = await this.bb.sdk.hosts.directory({ hostId: doc.hostId, path: parent });
+      siblings = listing.entries.filter((entry) => entry.kind === "file" && eligible(entry.name))
+        .map((entry) => ({ name: entry.name, mtimeMs: null }));
+    }
+    return siblings.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  }
+
+  async readSiblingMarkdown(doc: DocRow, name: string): Promise<{ content: string; name: string; mtimeMs: number | null }> {
+    if (!name || name.length > 255 || name === "." || name.includes("..") || /[/\\\0]/.test(name) || !/\.(md|markdown)$/i.test(name)) {
+      throw new Error("Expected a plain Markdown filename.");
+    }
+    const parent = path.posix.dirname(normalizeAbsolute(doc.absPath));
+    const absPath = normalizeAbsolute((isWindowsPath(doc.absPath) ? path.win32 : path.posix).resolve(parent, name));
+    if (path.posix.dirname(absPath) !== parent) throw new Error("The file leaves its document folder.");
+    const sibling = { ...doc, absPath };
+    const bytes = await this.readBytes(sibling, MARKDOWN_MAX_BYTES);
+    // Check actual bytes too, including files that grew after stat or remote metadata.
+    if (bytes.length > MARKDOWN_MAX_BYTES) throw new Error("This file is too large to review.");
+    const info = doc.hostId === null ? await stat(absPath) : null;
+    return { content: bytes.toString("utf8"), name, mtimeMs: info?.mtimeMs ?? null };
   }
 
   /**

@@ -409,3 +409,22 @@ export function truncate(text: string, max: number): string {
   const flat = squash(text);
   return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`;
 }
+
+export type DocRevisionReason = "open" | "auto" | "send" | "manual";
+
+export interface DocRevisionMeta {
+  id: string;
+  docId: string;
+  contentHash: string;
+  sizeBytes: number;
+  reason: DocRevisionReason;
+  note: string | null;
+  linesAdded: number;
+  linesRemoved: number;
+  createdAt: number;
+}
+
+export interface SiblingFile {
+  name: string;
+  mtimeMs: number | null;
+}

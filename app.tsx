@@ -75,8 +75,8 @@ export default definePluginApp((app) => {
     title: t.actionTitle,
     icon: "FileText",
     run: (context) => {
-      context.openPanel({
-        actionId: "attachments",
+      context.panel.openTab({
+        tab: { id: "attachments", context: { kind: "thread" }, availability: "action" },
         title: "Doc Review",
         params: { seq: context.message.experimental_messageSeq },
       });

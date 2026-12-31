@@ -9,7 +9,7 @@
 // in this plugin's SQLite database; the reviewed file is never modified by
 // the plugin. Agents report back with the `bb doc-review` command, and every
 // change reaches open panels through a realtime signal.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -212,6 +212,10 @@ export default async function plugin(bb: BbPluginApi) {
 
   function publish(docIds: string[]): void {
     if (docIds.length > 0) bb.realtime.publish(CHANGED, { docIds });
+  }
+
+  function publishRevisions(docIds: string[]): void {
+    if (docIds.length > 0) bb.realtime.publish("revisions-changed", { docIds });
   }
 
   function requireDoc(docId: string): DocRow {
@@ -528,7 +532,36 @@ export default async function plugin(bb: BbPluginApi) {
         files.readText(doc),
         files.assetBaseUrl(doc),
       ]);
-      return { version, content, assetBaseUrl };
+      const snapshot = store.recordRevision({ docId: doc.id, content, reason: "auto" });
+      if (snapshot.changed) publishRevisions([doc.id]);
+      const contentHash = snapshot.revision?.contentHash ?? createHash("sha256").update(content, "utf8").digest("hex");
+      return { version, content, contentHash, assetBaseUrl };
+    },
+
+    async "doc.revisions"({ docId }) {
+      const doc = requireDoc(docId);
+      if (doc.kind !== "md") throw new Error("Not a Markdown file.");
+      return { revisions: store.listRevisions(docId), siblings: await files.listSiblingMarkdown(doc) };
+    },
+
+    async "doc.compareContent"({ docId, target }) {
+      const doc = requireDoc(docId);
+      if (doc.kind !== "md") throw new Error("Not a Markdown file.");
+      if (target.kind === "revision") {
+        const revision = store.getRevisionContent(docId, target.revisionId);
+        if (!revision) throw new Error("This revision is no longer available.");
+        return { content: revision.content, label: revision.meta.id, createdAt: revision.meta.createdAt };
+      }
+      const sibling = await files.readSiblingMarkdown(doc, target.name);
+      return { content: sibling.content, label: sibling.name, createdAt: sibling.mtimeMs };
+    },
+
+    async "doc.snapshot"({ docId, note }) {
+      const doc = requireDoc(docId);
+      if (doc.kind !== "md") throw new Error("Not a Markdown file.");
+      const result = store.recordRevision({ docId, content: await files.readText(doc), reason: "manual", note });
+      if (result.changed) publishRevisions([docId]);
+      return { revision: result.revision };
     },
 
     async "doc.html"({ docId }) {
@@ -762,6 +795,16 @@ export default async function plugin(bb: BbPluginApi) {
         imagePaths,
       });
       const input = [{ type: "text" as const, text, mentions: [] }, ...imageInputs];
+
+      if (doc.kind === "md") {
+        try {
+          const result = store.recordRevision({ docId, content: await files.readText(doc), reason: "send",
+            note: `${comments.length} ${comments.length === 1 ? "comment" : "comments"}` });
+          if (result.changed) publishRevisions([docId]);
+        } catch (error) {
+          bb.log.warn(`snapshot before send for ${docId}: ${String(error)}`);
+        }
+      }
 
       let threadId: string;
       if (target.kind === "thread") {

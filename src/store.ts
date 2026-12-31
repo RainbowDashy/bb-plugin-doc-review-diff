@@ -2,6 +2,9 @@
 // document, one per comment, and one per message in a comment's thread. The
 // file itself is never modified.
 import { createHash, randomBytes } from "node:crypto";
+import { gzipSync, gunzipSync } from "node:zlib";
+import { diffLines } from "./md-diff.js";
+import type { DocRevisionMeta, DocRevisionReason } from "./types.js";
 import { UNNAMED, type SharedComment } from "./share.js";
 import type { Anchor, CommentReply, CommentStatus, DocKind, ReviewComment } from "./types.js";
 
@@ -67,6 +70,20 @@ export const MIGRATIONS = [
   `ALTER TABLE comments ADD COLUMN origin_file TEXT`,
   `ALTER TABLE replies ADD COLUMN name TEXT`,
   `ALTER TABLE replies ADD COLUMN origin_id TEXT`,
+  `CREATE TABLE doc_revisions (
+     id TEXT PRIMARY KEY,
+     doc_id TEXT NOT NULL REFERENCES docs(id) ON DELETE CASCADE,
+     content_hash TEXT NOT NULL,
+     content_gz BLOB NOT NULL,
+     size_bytes INTEGER NOT NULL,
+     reason TEXT NOT NULL,
+     note TEXT,
+     lines_added INTEGER NOT NULL DEFAULT 0,
+     lines_removed INTEGER NOT NULL DEFAULT 0,
+     created_at INTEGER NOT NULL
+   )`,
+  // SQLite indexes implicitly include rowid; it cannot be named in CREATE INDEX.
+  `CREATE INDEX doc_revisions_doc_time ON doc_revisions(doc_id, created_at DESC)`,
 ];
 
 export interface DocRow {
@@ -131,8 +148,8 @@ export function docIdFor(hostId: string | null, absPath: string): string {
 
 const ID_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789";
 
-function newId(prefix: string): string {
-  const bytes = randomBytes(6);
+function newId(prefix: string, length = 6): string {
+  const bytes = randomBytes(length);
   let id = prefix;
   for (const byte of bytes) id += ID_ALPHABET[byte % ID_ALPHABET.length];
   return id;
@@ -182,8 +199,84 @@ function toComment(raw: RawComment, thread: CommentReply[]): ReviewComment {
   };
 }
 
+export const REVISION_MAX_BYTES = 2 * 1024 * 1024;
+export const MAX_REVISIONS_PER_DOC = 50;
+export const AUTO_COALESCE_WINDOW_MS = 15_000;
+
+const REVISION_COLUMNS = `id, doc_id, content_hash, size_bytes, reason, note, lines_added, lines_removed, created_at`;
+interface RawRevision {
+  id: string;
+  doc_id: string;
+  content_hash: string;
+  size_bytes: number;
+  reason: DocRevisionReason;
+  note: string | null;
+  lines_added: number;
+  lines_removed: number;
+  created_at: number;
+}
+function toRevision(row: RawRevision): DocRevisionMeta {
+  return { id: row.id, docId: row.doc_id, contentHash: row.content_hash, sizeBytes: row.size_bytes,
+    reason: row.reason, note: row.note, linesAdded: row.lines_added, linesRemoved: row.lines_removed, createdAt: row.created_at };
+}
+
 export class ReviewStore {
   constructor(private readonly db: Db) {}
+
+  listRevisions(docId: string): DocRevisionMeta[] {
+    return (this.db.prepare(`SELECT ${REVISION_COLUMNS} FROM doc_revisions WHERE doc_id = ? ORDER BY created_at DESC, rowid DESC`)
+      .all(docId) as RawRevision[]).map(toRevision);
+  }
+
+  getRevisionContent(docId: string, revisionId: string): { meta: DocRevisionMeta; content: string } | null {
+    const row = this.db.prepare(`SELECT ${REVISION_COLUMNS}, content_gz FROM doc_revisions WHERE doc_id = ? AND id = ?`)
+      .get(docId, revisionId) as (RawRevision & { content_gz: Uint8Array }) | undefined;
+    return row ? { meta: toRevision(row), content: gunzipSync(row.content_gz).toString("utf8") } : null;
+  }
+
+  recordRevision(input: { docId: string; content: string; reason: DocRevisionReason; note?: string; now?: number }):
+    { revision: DocRevisionMeta | null; changed: boolean } {
+    const { docId, content, reason, note } = input;
+    const sizeBytes = Buffer.byteLength(content, "utf8");
+    if (sizeBytes > REVISION_MAX_BYTES) return { revision: null, changed: false };
+    const now = input.now ?? Date.now();
+    const contentHash = createHash("sha256").update(content, "utf8").digest("hex");
+    return this.db.transaction(() => {
+      const [latest, previous] = (this.db.prepare(`SELECT ${REVISION_COLUMNS} FROM doc_revisions WHERE doc_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 2`)
+        .all(docId) as RawRevision[]).map(toRevision);
+      if (latest?.contentHash === contentHash) {
+        const nextReason = reason === "send" ? "send" : reason === "manual" && latest.reason !== "send" ? "manual" : latest.reason;
+        const nextNote = (reason === "send" || reason === "manual") && note !== undefined ? note : latest.note;
+        const changed = nextReason !== latest.reason || nextNote !== latest.note;
+        if (changed) this.db.prepare(`UPDATE doc_revisions SET reason = ?, note = ? WHERE id = ?`).run(nextReason, nextNote, latest.id);
+        return { revision: { ...latest, reason: nextReason, note: nextNote }, changed };
+      }
+      const coalesce = reason === "auto" && latest?.reason === "auto" && now - latest.createdAt <= AUTO_COALESCE_WINDOW_MS;
+      if (coalesce && previous?.contentHash === contentHash) {
+        this.db.prepare(`DELETE FROM doc_revisions WHERE id = ?`).run(latest.id);
+        return { revision: previous, changed: true };
+      }
+      const baseline = coalesce ? previous : latest;
+      const delta = baseline ? diffLines(this.getRevisionContent(docId, baseline.id)!.content, content) : { added: 0, removed: 0 };
+      const revision: DocRevisionMeta = {
+        id: coalesce ? latest.id : newId("rev_", 12), docId, contentHash, sizeBytes,
+        reason: !latest && reason === "auto" ? "open" : reason,
+        note: coalesce ? latest.note : note ?? null,
+        linesAdded: delta.added, linesRemoved: delta.removed, createdAt: now,
+      };
+      const compressed = gzipSync(Buffer.from(content, "utf8"));
+      if (coalesce) {
+        this.db.prepare(`UPDATE doc_revisions SET content_hash = ?, content_gz = ?, size_bytes = ?, lines_added = ?, lines_removed = ?, created_at = ? WHERE id = ?`)
+          .run(contentHash, compressed, sizeBytes, delta.added, delta.removed, now, revision.id);
+      } else {
+        this.db.prepare(`INSERT INTO doc_revisions (id, doc_id, content_hash, content_gz, size_bytes, reason, note, lines_added, lines_removed, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .run(revision.id, docId, contentHash, compressed, sizeBytes, revision.reason, revision.note, delta.added, delta.removed, now);
+        this.db.prepare(`DELETE FROM doc_revisions WHERE doc_id = ? AND id NOT IN (SELECT id FROM doc_revisions WHERE doc_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?)`)
+          .run(docId, docId, MAX_REVISIONS_PER_DOC);
+      }
+      return { revision, changed: true };
+    })();
+  }
 
   upsertDoc(hostId: string | null, absPath: string, kind: DocKind): DocRow {
     // Windows paths are case-insensitive and take either separator, and

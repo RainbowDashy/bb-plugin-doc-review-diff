@@ -270,6 +270,13 @@ const sendTargetSchema = z.discriminatedUnion("kind", [
 const BODY_MAX = 8000;
 const signerSchema = z.string().trim().max(120).nullable();
 
+export const revisionMetaSchema = z.object({
+  id: z.string(), docId: z.string(), contentHash: z.string(), sizeBytes: z.number(),
+  reason: z.enum(["open", "auto", "send", "manual"]), note: z.string().nullable(),
+  linesAdded: z.number(), linesRemoved: z.number(), createdAt: z.number(),
+});
+export const siblingFileSchema = z.object({ name: z.string(), mtimeMs: z.number().nullable() });
+
 export const rpcContract = defineRpcContract({
   "doc.open": {
     input: z
@@ -353,9 +360,25 @@ export const rpcContract = defineRpcContract({
     output: z.object({
       version: z.string(),
       content: z.string(),
+      contentHash: z.string(),
       /** Base URL that serves files next to the document, for relative images. */
       assetBaseUrl: z.string().nullable(),
     }),
+  },
+  "doc.revisions": {
+    input: z.object({ docId: z.string() }).strict(),
+    output: z.object({ revisions: z.array(revisionMetaSchema), siblings: z.array(siblingFileSchema) }),
+  },
+  "doc.compareContent": {
+    input: z.object({ docId: z.string(), target: z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("revision"), revisionId: z.string() }).strict(),
+      z.object({ kind: z.literal("sibling"), name: z.string().min(1).max(255) }).strict(),
+    ]) }).strict(),
+    output: z.object({ content: z.string(), label: z.string(), createdAt: z.number().nullable() }),
+  },
+  "doc.snapshot": {
+    input: z.object({ docId: z.string(), note: z.string().max(120).optional() }).strict(),
+    output: z.object({ revision: revisionMetaSchema.nullable() }),
   },
   "doc.pages": {
     input: z.object({ docId: z.string() }).strict(),

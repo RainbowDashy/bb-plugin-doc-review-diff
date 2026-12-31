@@ -90,3 +90,57 @@ describe("files on another machine", () => {
     }
   });
 });
+
+// Sibling baselines must stay within the reviewed document's folder.
+describe("sibling Markdown", () => {
+  it("lists and reads local Markdown siblings in natural order", async () => {
+    const { mkdtemp, writeFile, mkdir, rm } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const path = await import("node:path");
+    const root = await mkdtemp(path.join(tmpdir(), "doc-siblings-"));
+    try {
+      for (const name of ["current.md", "10.md", "2.MARKDOWN", "ignore.txt"]) await writeFile(path.join(root, name), "你好");
+      await mkdir(path.join(root, "directory.md"));
+      const doc = { id: "d", hostId: null, absPath: path.join(root, "current.md"), kind: "md" as const };
+      const files = new DocFiles(bb, root);
+      expect((await files.listSiblingMarkdown(doc)).map((x) => x.name)).toEqual(["2.MARKDOWN", "10.md"]);
+      expect(await files.readSiblingMarkdown(doc, "10.md")).toMatchObject({ content: "你好", name: "10.md", mtimeMs: expect.any(Number) });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["", ".", "..", "../secret.md", "sub/a.md", "a.txt", "a\0.md", "sub\\a.md", "a".repeat(256) + ".md"])("rejects unsafe name %j before reading", async (name) => {
+    const files = new DocFiles(bb, "/unused");
+    await expect(files.readSiblingMarkdown({ id: "d", hostId: "remote", absPath: "/docs/current.md", kind: "md" }, name))
+      .rejects.toThrow("plain Markdown filename");
+  });
+
+  it("lists and reads Markdown on a Windows remote host", async () => {
+    const requests: unknown[] = [];
+    const remoteBb = { sdk: {
+      hosts: { directory: async (args: unknown) => {
+        requests.push(args);
+        return { entries: [
+          { name: "CURRENT.MD", kind: "file" }, { name: "10.md", kind: "file" },
+          { name: "2.markdown", kind: "file" }, { name: "folder.md", kind: "directory" },
+        ] };
+      } },
+      files: { read: async (args: unknown) => {
+        requests.push(args);
+        return { content: Buffer.from("remote baseline").toString("base64"), contentEncoding: "base64", sizeBytes: 15, sha256: "x" };
+      } },
+    } } as unknown as BbPluginApi;
+    const doc = { id: "d", hostId: "win", absPath: "C:\\docs\\current.md", kind: "md" as const };
+    const files = new DocFiles(remoteBb, "/unused");
+    expect(await files.listSiblingMarkdown(doc)).toEqual([{ name: "2.markdown", mtimeMs: null }, { name: "10.md", mtimeMs: null }]);
+    expect(await files.readSiblingMarkdown(doc, "10.md")).toEqual({ content: "remote baseline", name: "10.md", mtimeMs: null });
+    expect(requests).toEqual([{ hostId: "win", path: "C:/docs" }, { hostId: "win", path: "C:/docs/10.md" }]);
+  });
+
+  it("checks actual remote bytes even when reported size is wrong", async () => {
+    const remoteBb = { sdk: { files: { read: async () => ({ content: "x".repeat(4 * 1024 * 1024 + 1), contentEncoding: "utf8", sizeBytes: 1 }) } } } as unknown as BbPluginApi;
+    await expect(new DocFiles(remoteBb, "/unused").readSiblingMarkdown({ id: "d", hostId: "remote", absPath: "/docs/a.md", kind: "md" }, "b.md"))
+      .rejects.toThrow("too large");
+  });
+});

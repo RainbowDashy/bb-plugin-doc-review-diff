@@ -684,6 +684,7 @@ export function Workspace({
   const [classic, setClassic] = useState(false);
   const showClassic = classic && paged && !touchOnly && Boolean(links?.document);
   const [mdView, setMdView] = useState<MdViewMode>("read");
+  const [diffLayout, setDiffLayout] = useState<"inline" | "split">("inline");
   const [hideRemoved, setHideRemoved] = useState(false);
   const [sourceView, setSourceView] = useState<"unified" | "split">("unified");
   const [baselineSelection, setBaselineSelection] = useState<BaselineSelection>({ kind: "auto" });
@@ -1205,7 +1206,11 @@ export function Workspace({
             ? {
                 diffKey,
                 oldContent: compareOldContent,
+                oldLabel: oldDiffLabel,
+                newLabel: newDiffLabel,
+                diffLayout,
                 hideRemoved,
+                noBaseline: resolvedBaseline === null,
                 activeChangeIndex,
                 activeChangeRequest,
                 diffResult: diffResult ?? undefined,
@@ -1224,6 +1229,7 @@ export function Workspace({
         onRequestComment={requestComment}
         onSelectComment={selectFromDoc}
         onDetached={onDetached}
+        onOpenFile={openFileLink}
       />
     )
   ) : (
@@ -1283,7 +1289,7 @@ export function Workspace({
                 )}
               >
                 <Icon name={icon} className="size-3.5" />
-                {roomy ? label : <span className="sr-only">{label}</span>}
+                {!compact ? label : <span className="sr-only">{label}</span>}
                 {value === "diff" && diffBadge ? (
                   "dotOnly" in diffBadge ? (
                     <span
@@ -1444,6 +1450,7 @@ export function Workspace({
           stats={diffResult?.stats ?? null}
           loadingCompare={loadingCompare}
           activeChangeIndex={activeChangeIndex}
+          diffLayout={diffLayout}
           hideRemoved={hideRemoved}
           sourceView={sourceView}
           savingSnapshot={savingSnapshot}
@@ -1453,6 +1460,7 @@ export function Workspace({
           onSelectTarget={setTargetSelection}
           onPrevChange={goPrevChange}
           onNextChange={goNextChange}
+          onChangeDiffLayout={setDiffLayout}
           onToggleHideRemoved={() => setHideRemoved((value) => !value)}
           onChangeSourceView={setSourceView}
           onSaveSnapshot={() => void saveSnapshot()}

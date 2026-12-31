@@ -41,6 +41,10 @@ const messages = defineMessages(
     nextChange: "Next change",
     hideRemoved: "Hide removed",
     showRemoved: "Show removed",
+    inline: "Inline",
+    inlineTitle: "Inline track changes",
+    splitTitle: "Side-by-side rendered diff",
+    diffLayoutLabel: "Rendered diff layout",
     unified: "Unified",
     split: "Split",
     saveSnapshot: "Save snapshot",
@@ -67,6 +71,10 @@ const messages = defineMessages(
     nextChange: "Следующее изменение",
     hideRemoved: "Скрыть удалённое",
     showRemoved: "Показать удалённое",
+    inline: "В тексте",
+    inlineTitle: "Изменения прямо в тексте",
+    splitTitle: "Сравнение рядом",
+    diffLayoutLabel: "Вид изменений",
     unified: "Единый",
     split: "Рядом",
     saveSnapshot: "Снимок",
@@ -106,6 +114,7 @@ export function RevisionBar({
   stats,
   loadingCompare,
   activeChangeIndex,
+  diffLayout,
   hideRemoved,
   sourceView,
   savingSnapshot,
@@ -115,6 +124,7 @@ export function RevisionBar({
   onSelectTarget,
   onPrevChange,
   onNextChange,
+  onChangeDiffLayout,
   onToggleHideRemoved,
   onChangeSourceView,
   onSaveSnapshot,
@@ -128,6 +138,7 @@ export function RevisionBar({
   stats: { added: number; removed: number; changeCount: number } | null;
   loadingCompare: boolean;
   activeChangeIndex: number | null;
+  diffLayout: "inline" | "split";
   hideRemoved: boolean;
   sourceView: "unified" | "split";
   savingSnapshot: boolean;
@@ -137,6 +148,7 @@ export function RevisionBar({
   onSelectTarget: (selection: TargetSelection) => void;
   onPrevChange: () => void;
   onNextChange: () => void;
+  onChangeDiffLayout: (layout: "inline" | "split") => void;
   onToggleHideRemoved: () => void;
   onChangeSourceView: (view: "unified" | "split") => void;
   onSaveSnapshot: () => void;
@@ -469,20 +481,48 @@ export function RevisionBar({
         ) : null}
 
         {viewMode === "diff" ? (
-          <span className="inline-flex" title={hideRemoved ? t.showRemoved : t.hideRemoved}>
-            <Button
-              type="button"
-              variant={hideRemoved ? "secondary" : "ghost"}
-              size="sm"
-              className="h-7 gap-1.5 px-2 text-xs"
-              aria-pressed={hideRemoved}
-              aria-label={hideRemoved ? t.showRemoved : t.hideRemoved}
-              onClick={onToggleHideRemoved}
+          <>
+            <div
+              className="inline-flex rounded-md border border-border bg-background p-0.5"
+              role="group"
+              aria-label={t.diffLayoutLabel}
             >
-              <Icon name={hideRemoved ? "Eye" : "EyeOff"} className="size-3.5" />
-              {roomy ? (hideRemoved ? t.showRemoved : t.hideRemoved) : null}
-            </Button>
-          </span>
+              {(["inline", "split"] as const).map((layout) => (
+                <button
+                  key={layout}
+                  type="button"
+                  aria-pressed={diffLayout === layout}
+                  title={layout === "inline" ? t.inlineTitle : t.splitTitle}
+                  onClick={() => onChangeDiffLayout(layout)}
+                  className={cn(
+                    "inline-flex h-6 items-center gap-1 rounded-[4px] px-2 text-xs",
+                    diffLayout === layout
+                      ? "bg-accent text-accent-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <Icon name={layout === "inline" ? "Rows2" : "Columns2"} className="size-3.5" />
+                  {!compact ? (layout === "inline" ? t.inline : t.split) : null}
+                </button>
+              ))}
+            </div>
+            {diffLayout === "inline" ? (
+              <span className="inline-flex" title={hideRemoved ? t.showRemoved : t.hideRemoved}>
+                <Button
+                  type="button"
+                  variant={hideRemoved ? "secondary" : "ghost"}
+                  size="sm"
+                  className="h-7 gap-1.5 px-2 text-xs"
+                  aria-pressed={hideRemoved}
+                  aria-label={hideRemoved ? t.showRemoved : t.hideRemoved}
+                  onClick={onToggleHideRemoved}
+                >
+                  <Icon name={hideRemoved ? "Eye" : "EyeOff"} className="size-3.5" />
+                  {roomy ? (hideRemoved ? t.showRemoved : t.hideRemoved) : null}
+                </Button>
+              </span>
+            ) : null}
+          </>
         ) : (
           <div
             className="inline-flex rounded-md border border-border bg-background p-0.5"

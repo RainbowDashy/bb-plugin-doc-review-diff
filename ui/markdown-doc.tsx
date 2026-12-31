@@ -23,6 +23,7 @@ import type { MarkdownDiffResult } from "../src/md-diff";
 import type { Anchor, ReviewComment } from "../src/types";
 import { countWords } from "./labels";
 import { MarkdownDiffBlocks } from "./markdown-diff-blocks";
+import { MarkdownSplitDiff } from "./markdown-split-diff";
 import { findHeading, narrowLines, rewriteImages, splitBlocks, type MdBlock } from "./md-blocks";
 import { isCommentShortcut, SelectionMenu } from "./selection-menu";
 import {
@@ -39,12 +40,16 @@ const messages = defineMessages(
     comment: "Comment",
     historicalNote:
       "Comparing two historical snapshots — switch target to Current to add or view inline comments.",
+    noBaselineNote:
+      "Only one snapshot so far — edits will diff here automatically, or pick another .md file from Compare to diff across files.",
   },
   {
     empty: "Файл пустой.",
     comment: "Комментировать",
     historicalNote:
       "Сравнение двух прошлых снимков — переключите цель на «Текущая», чтобы добавлять или видеть комментарии в тексте.",
+    noBaselineNote:
+      "Пока есть только один снимок — дальнейшие правки появятся здесь автоматически, либо выберите другой .md-файл в списке «Сравнить».",
   },
 );
 
@@ -56,7 +61,11 @@ export interface Point {
 export interface MarkdownDiffOptions {
   diffKey?: string;
   oldContent: string;
+  oldLabel?: string;
+  newLabel?: string;
+  diffLayout: "inline" | "split";
   hideRemoved: boolean;
+  noBaseline?: boolean;
   activeChangeIndex: number | null;
   activeChangeRequest: number;
   diffResult?: MarkdownDiffResult;
@@ -74,6 +83,7 @@ interface Pin {
   id: string;
   seq: number;
   top: number;
+  left: number;
   status: ReviewComment["status"];
 }
 
@@ -123,6 +133,7 @@ export function MarkdownDoc({
   onRequestComment,
   onSelectComment,
   onDetached,
+  onOpenFile,
 }: {
   instanceId: string;
   content: string;
@@ -142,11 +153,14 @@ export function MarkdownDoc({
   onRequestComment: (anchor: Anchor, point: Point, range: Range) => void;
   onSelectComment: (id: string) => void;
   onDetached: (ids: Set<string>) => void;
+  onOpenFile?: (href: string) => void;
 }) {
   const t = useMessages(messages);
   const words = useMessages(countWords);
   const root = useRef<HTMLDivElement>(null);
   const readOnly = Boolean(diff?.readOnly);
+  const isSplit = Boolean(diff && diff.diffLayout === "split");
+  const hideRemovedActive = Boolean(diff && diff.hideRemoved && !isSplit);
   const blocks = useMemo(() => {
     if (diff) return [];
     return splitBlocks(content).map((block) => ({
@@ -227,13 +241,26 @@ export function MarkdownDoc({
       pending: pendingRange ? [pendingRange] : [],
     });
 
-    const rootTop = element.getBoundingClientRect().top;
+    const rootRect = element.getBoundingClientRect();
     let lastTop = -Infinity;
     const nextPins: Pin[] = visible
       .map((comment) => {
         const range = found.get(comment.id)!;
         const rect = range.getClientRects()[0] ?? range.getBoundingClientRect();
-        return { id: comment.id, seq: comment.seq, status: comment.status, top: rect.top - rootTop };
+        let left = 8;
+        if (isSplit) {
+          const blockEl = closestBlock(range.startContainer);
+          if (blockEl) {
+            left = Math.max(4, Math.round(blockEl.getBoundingClientRect().left - rootRect.left - 32));
+          }
+        }
+        return {
+          id: comment.id,
+          seq: comment.seq,
+          status: comment.status,
+          top: rect.top - rootRect.top,
+          left,
+        };
       })
       .sort((a, b) => a.top - b.top)
       .map((pin) => {
@@ -252,6 +279,8 @@ export function MarkdownDoc({
     blocks,
     diff?.oldContent,
     diff?.hideRemoved,
+    diff?.diffLayout,
+    isSplit,
     readOnly,
     instanceId,
     onDetached,
@@ -286,6 +315,7 @@ export function MarkdownDoc({
     const target = element.querySelector<HTMLElement>(`[data-diff-change="${activeChangeIndex}"]`);
     if (!target) return;
     const rect = target.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) return;
     const box = container.getBoundingClientRect();
     const visible = box.height * (1 - coveredBottom);
     container.scrollTo({
@@ -315,6 +345,7 @@ export function MarkdownDoc({
     const rects = range.getClientRects();
     const last = rects[rects.length - 1] ?? range.getBoundingClientRect();
     const box = element.getBoundingClientRect();
+    const contentWidth = Math.max(box.width, element.scrollWidth);
     return {
       anchor: {
         kind: "md-text",
@@ -326,7 +357,7 @@ export function MarkdownDoc({
       },
       point: {
         top: last.bottom - box.top + 6,
-        left: Math.min(Math.max(last.right - box.left - 40, 8), box.width - 140),
+        left: Math.min(Math.max(last.right - box.left - 40, 8), Math.max(8, contentWidth - 140)),
       },
       range: range.cloneRange(),
     };
@@ -408,11 +439,19 @@ export function MarkdownDoc({
   };
 
   // bb sends "#section" links to the browser; scroll to the heading here instead.
+  // Relative file links rendered inside InlineDiffRuns open in bb's file preview.
   const onClickCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
     const element = root.current;
     const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
     const href = link?.getAttribute("href") ?? "";
-    if (!element || !link || !element.contains(link) || !href.startsWith("#")) return;
+    if (!element || !link || !element.contains(link)) return;
+    if (link.hasAttribute("data-diff-relative-link") && onOpenFile) {
+      event.preventDefault();
+      event.stopPropagation();
+      onOpenFile(href);
+      return;
+    }
+    if (!href.startsWith("#")) return;
     event.preventDefault();
     event.stopPropagation();
     let id = href.slice(1);
@@ -435,19 +474,25 @@ export function MarkdownDoc({
       ref={root}
       // While text is selected here, a sideways drag is not bb's sidebar swipe.
       data-sidebar-swipe-selectable=""
-      className="doc-review-md relative mx-auto w-full max-w-3xl py-5 pl-10 pr-5"
+      className={cn(
+        "doc-review-md relative mx-auto w-full",
+        isSplit ? "max-w-6xl px-4 pb-5 pt-2" : "max-w-3xl py-5 pl-10 pr-5",
+        hideRemovedActive && "doc-review-hide-removed",
+      )}
       style={covered > 0 ? { paddingBottom: covered + 20 } : undefined}
       onClick={onClick}
       onClickCapture={onClickCapture}
       onContextMenu={onContextMenu}
     >
       {readOnly ? (
-        <div
-          data-diff-del=""
-          className="mb-4 flex items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground"
-        >
+        <div className="mb-4 flex items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground select-none">
           <Icon name="Info" className="size-3.5 shrink-0" />
           <span>{t.historicalNote}</span>
+        </div>
+      ) : diff?.noBaseline ? (
+        <div className="mb-4 flex items-center gap-2 rounded-md border border-border bg-muted/35 px-3 py-2 text-xs text-muted-foreground select-none">
+          <Icon name="Info" className="size-3.5 shrink-0" />
+          <span>{t.noBaselineNote}</span>
         </div>
       ) : null}
       {menu ? (
@@ -463,16 +508,30 @@ export function MarkdownDoc({
         />
       ) : null}
       {diff ? (
-        <MarkdownDiffBlocks
-          diffKey={diff.diffKey}
-          oldContent={diff.oldContent}
-          newContent={content}
-          assetBaseUrl={assetBaseUrl}
-          linkDocument={linkDocument}
-          hideRemoved={diff.hideRemoved}
-          activeChangeIndex={diff.activeChangeIndex}
-          diffResult={diff.diffResult}
-        />
+        isSplit ? (
+          <MarkdownSplitDiff
+            diffKey={diff.diffKey}
+            oldContent={diff.oldContent}
+            newContent={content}
+            oldLabel={diff.oldLabel}
+            newLabel={diff.newLabel}
+            assetBaseUrl={assetBaseUrl}
+            linkDocument={linkDocument}
+            activeChangeIndex={diff.activeChangeIndex}
+            diffResult={diff.diffResult}
+          />
+        ) : (
+          <MarkdownDiffBlocks
+            diffKey={diff.diffKey}
+            oldContent={diff.oldContent}
+            newContent={content}
+            assetBaseUrl={assetBaseUrl}
+            linkDocument={linkDocument}
+            hideRemoved={diff.hideRemoved}
+            activeChangeIndex={diff.activeChangeIndex}
+            diffResult={diff.diffResult}
+          />
+        )
       ) : blocks.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t.empty}</p>
       ) : (
@@ -488,14 +547,14 @@ export function MarkdownDoc({
                 onSelectComment(pin.id);
               }}
               className={cn(
-                "absolute left-2 inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-semibold shadow-sm",
+                "absolute inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-semibold shadow-sm",
                 pin.id === activeId
                   ? "bg-primary text-primary-foreground ring-2 ring-primary/40"
                   : pin.status === "resolved"
                     ? "bg-muted text-muted-foreground"
                     : "bg-primary/85 text-primary-foreground",
               )}
-              style={{ top: pin.top }}
+              style={{ top: pin.top, left: pin.left }}
               aria-label={words.pin(pin.seq)}
             >
               {pin.seq}

@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { JsonValue, PluginFileOpenerSource } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
-import { defineMessages, LanguageSwitch, messagesNow, useMessages } from "@/lib/i18n";
+import { defineMessages, messagesNow, useMessages } from "@/lib/i18n";
 import { ReviewOpener } from "./review-opener";
 import { iconFor } from "./reviews-page";
 import { errorText, useReviewRpc } from "./use-review";
@@ -130,10 +130,7 @@ export function AttachmentTab({ threadId, params }: { threadId: string; params: 
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto p-3 text-sm">
-      <div className="mb-1 flex items-center gap-2">
-        <h2 className="min-w-0 flex-1 font-medium">{seq === null ? t.inThisChat : t.onThisMessage}</h2>
-        <LanguageSwitch />
-      </div>
+      <h2 className="mb-1 font-medium">{seq === null ? t.inThisChat : t.onThisMessage}</h2>
       <p className="mb-3 text-xs text-muted-foreground">{t.copyNote}</p>
       {error ? <p className="mb-3 text-xs text-destructive">{error}</p> : null}
       {files && files.length === 0 ? (

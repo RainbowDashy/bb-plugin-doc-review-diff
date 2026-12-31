@@ -11,7 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
-import { defineMessages, LanguageSwitch, useMessages } from "@/lib/i18n";
+import { defineMessages, useMessages } from "@/lib/i18n";
 import { familyIcon } from "@/components/viewer/family";
 import type { RecentDocument } from "../src/contract";
 import { docKindFor, type ReviewDoc } from "../src/types";
@@ -211,10 +211,7 @@ function DocList() {
   return (
     <div className="@container h-full min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto box-border w-full max-w-3xl space-y-5 px-4 pb-6 pt-3 md:px-5 md:pt-4">
-        <div className="flex items-start gap-3">
-          <p className="min-w-0 flex-1 text-sm text-muted-foreground">{t.intro}</p>
-          <LanguageSwitch />
-        </div>
+        <p className="text-sm text-muted-foreground">{t.intro}</p>
         <form onSubmit={submit} className="flex items-center gap-2">
           <Input
             value={path}

@@ -20,7 +20,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
-import { defineMessages, LanguageSwitch, messagesNow, pluralRu, useMessages } from "@/lib/i18n";
+import { defineMessages, messagesNow, pluralRu, useMessages } from "@/lib/i18n";
 import { NeedsLibreOffice } from "@/components/viewer/NeedsLibreOffice";
 import type { SheetData } from "@/lib/sheet-model";
 import type {
@@ -1446,7 +1446,6 @@ export function Workspace({
             ) : null}
           </Button>
         </span>
-        {compact ? null : <LanguageSwitch />}
         <SendMenu
           count={drafts.length}
           canSendHere={Boolean(threadId)}

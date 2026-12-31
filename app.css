@@ -21,6 +21,14 @@
   display: none !important;
 }
 
+.doc-review-hide-removed .doc-review-diff-last-live-col {
+  border-right-width: 0;
+}
+
+.doc-review-hide-removed .doc-review-diff-last-live-row {
+  border-bottom-width: 0;
+}
+
 /* Outer gutter change bars: positioned in the existing margin with zero
  * horizontal layout shift and zero overlap with comment pins (pins occupy
  * 8px..28px, bars sit at 32px..35px, text starts at 40px). */

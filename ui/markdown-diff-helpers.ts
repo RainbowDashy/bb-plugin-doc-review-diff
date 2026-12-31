@@ -60,11 +60,13 @@ const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
 const ALLOWED_EXTERNAL_SCHEME_RE = /^(?:https?:\/\/|mailto:)/i;
 const FILE_LINE_REF_RE = /^[^/\\:?#]+\.[^/\\:?#]+:\d+(?::\d+)?$/;
+const HTML_ENTITY_RE = /&(?:#\d+|#x[0-9a-f]+);?|&[a-z]+;/i;
 
 /**
  * Allows fragment links (`#sec`), external `http(s):` / `mailto:`, and relative
  * paths (`./spec.md`, `docs/a.md`, `plan.md:12`), while blocking `javascript:`,
- * `data:`, `vbscript:`, protocol-relative `//`, and control-character smuggling.
+ * `data:`, `vbscript:`, leading `/` / `//`, HTML entity scheme smuggling, and
+ * control-character smuggling.
  */
 export function sanitizeLinkHref(rawHref: string | null | undefined): string | undefined {
   if (typeof rawHref !== "string") return undefined;
@@ -72,14 +74,19 @@ export function sanitizeLinkHref(rawHref: string | null | undefined): string | u
   if (!href || href.length > MAX_HREF_LENGTH) return undefined;
   if (CONTROL_CHARS_RE.test(href)) return undefined;
   if (href.startsWith("#")) return href;
-  if (href.startsWith("//")) return undefined;
+  if (href.startsWith("/") || href.startsWith("\\")) return undefined;
+
+  // Check if a URL scheme (or HTML-entity-encoded scheme) precedes the first delimiter.
+  // Do not split on `#` that belongs to a numeric HTML entity (`&#...`).
+  const firstDelimiter = href.search(/[/?]|(?<!&)#/);
+  const schemePrefix = firstDelimiter >= 0 ? href.slice(0, firstDelimiter) : href;
+  const colonIdx = schemePrefix.indexOf(":");
+  const beforeColon = colonIdx >= 0 ? schemePrefix.slice(0, colonIdx) : schemePrefix;
+  if (HTML_ENTITY_RE.test(beforeColon)) return undefined;
 
   if (FILE_LINE_REF_RE.test(href)) return href;
 
-  // Check if a URL scheme precedes the first path/query/hash delimiter.
-  const firstDelimiter = href.search(/[/?#]/);
-  const schemePrefix = firstDelimiter >= 0 ? href.slice(0, firstDelimiter) : href;
-  if (schemePrefix.includes(":")) {
+  if (colonIdx >= 0) {
     return ALLOWED_EXTERNAL_SCHEME_RE.test(href) ? href : undefined;
   }
   if (SCHEME_RE.test(href)) {
@@ -113,15 +120,17 @@ export function resolveImageSrc(
   if (/^https?:\/\//i.test(src)) return src;
   if (SCHEME_RE.test(src)) return null;
   if (src.startsWith("/")) return src;
-  if (!assetBaseUrl) return src;
+  const normalized = src.replace(/\\/g, "/");
+  if (normalized.startsWith("/")) return null;
+  const clean = normalized.replace(/^\.\//, "");
+  if (!clean || clean.split("/").some((segment) => segment === "..")) return null;
+  if (!assetBaseUrl) return normalized;
 
   const absolute =
     assetBaseUrl.startsWith("/") && !assetBaseUrl.startsWith("//") && origin
       ? new URL(assetBaseUrl, origin).href
       : assetBaseUrl;
   const base = absolute.replace(/\/+$/, "");
-  const clean = src.replace(/^\.\//, "");
-  if (!clean || clean.split("/").some((segment) => segment === "..")) return null;
   return `${base}/${clean.split("/").map(encodeURIComponent).join("/")}`;
 }
 
@@ -805,4 +814,45 @@ export function groupDiffBlocks(blocks: readonly DiffBlock[]): GroupedDiffItem[]
     });
   }
   return out;
+}
+
+/**
+ * Computes the ordered list of navigable change indices for Prev/Next (`↑/↓`)
+ * stepping in Rendered Diff mode:
+ * - Split mode: every `added`, `removed`, `modified`, and `moved` block.
+ * - Inline mode: uses `groupDiffBlocks`, skipping `removed-group` entries when
+ *   `hideRemoved` is true and emitting one stop (`firstChangeIndex`) per group
+ *   when visible.
+ */
+export function computeNavigableChanges(
+  blocks: readonly DiffBlock[],
+  options: { hideRemoved: boolean; diffLayout: "inline" | "split" },
+): number[] {
+  const indices: number[] = [];
+  if (options.diffLayout === "split") {
+    for (const block of blocks) {
+      if (
+        block.kind === "added" ||
+        block.kind === "removed" ||
+        block.kind === "modified" ||
+        block.kind === "moved"
+      ) {
+        indices.push(block.changeIndex);
+      }
+    }
+    return indices;
+  }
+
+  for (const item of groupDiffBlocks(blocks)) {
+    if (item.kind === "removed-group") {
+      if (!options.hideRemoved) indices.push(item.firstChangeIndex);
+    } else if (
+      item.kind === "added" ||
+      item.kind === "modified" ||
+      item.kind === "moved"
+    ) {
+      indices.push(item.changeIndex);
+    }
+  }
+  return indices;
 }

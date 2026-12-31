@@ -8,12 +8,24 @@ interface TextIndex {
   offsets: number[];
 }
 
-function isDiffDelElement(node: Node | null): boolean {
+function hasElementAttr(node: Node | null, name: string): boolean {
   return Boolean(
     node &&
       "hasAttribute" in node &&
       typeof (node as Element).hasAttribute === "function" &&
-      (node as Element).hasAttribute("data-diff-del"),
+      (node as Element).hasAttribute(name),
+  );
+}
+
+function isDiffDelElement(node: Node | null): boolean {
+  return hasElementAttr(node, "data-diff-del");
+}
+
+function isExcludedAnchorElement(node: Node | null): boolean {
+  return (
+    hasElementAttr(node, "data-diff-del") ||
+    hasElementAttr(node, "data-diff-code-opaque") ||
+    hasElementAttr(node, "data-diff-ui")
   );
 }
 
@@ -27,8 +39,21 @@ export function isInsideDeleted(node: Node | null): boolean {
   return false;
 }
 
+/**
+ * True when `node` is or lies inside a DOM subtree excluded from comment anchors
+ * (`[data-diff-del]`, host-owned `[data-diff-code-opaque]`, or `[data-diff-ui]`).
+ */
+export function isExcludedFromAnchors(node: Node | null): boolean {
+  let current: Node | null = node;
+  while (current) {
+    if (isExcludedAnchorElement(current)) return true;
+    current = current.parentNode ?? null;
+  }
+  return false;
+}
+
 function collectLiveTextNodes(node: Node, out: Text[]): void {
-  if (isDiffDelElement(node)) return;
+  if (isExcludedAnchorElement(node)) return;
   if (node.nodeType === 3) {
     out.push(node as Text);
     return;
@@ -43,7 +68,7 @@ function indexText(scopes: readonly Element[]): TextIndex {
   const index: TextIndex = { text: "", nodes: [], offsets: [] };
   let lastWasSpace = true;
   for (const scope of scopes) {
-    if (isInsideDeleted(scope)) continue;
+    if (isExcludedFromAnchors(scope)) continue;
     const textNodes: Text[] = [];
     collectLiveTextNodes(scope, textNodes);
     for (const node of textNodes) {
@@ -74,49 +99,49 @@ function collapse(text: string): string {
 }
 
 /**
- * Extracts text from a DOM Range while skipping any text inside `[data-diff-del]`
- * elements. Ensures selections across Rendered Diff blocks quote only the new
- * document version.
+ * Extracts text from a DOM Range while skipping any text inside `[data-diff-del]`,
+ * `[data-diff-code-opaque]`, or `[data-diff-ui]` elements. Ensures selections
+ * across Rendered Diff blocks quote only the live new document version.
  */
 export function rangeTextExcludingDeleted(range: Range): string {
   if (range.collapsed) return "";
   const root = range.commonAncestorContainer;
-  if (!root || isInsideDeleted(root)) return "";
+  if (!root || isExcludedFromAnchors(root)) return "";
 
   const { startContainer, startOffset, endContainer, endOffset } = range;
   let started = false;
   let done = false;
   let out = "";
 
-  const walk = (node: Node, deleted: boolean): void => {
+  const walk = (node: Node, excluded: boolean): void => {
     if (done) return;
     if (node.nodeType === 3) {
       const text = (node as Text).data ?? "";
       const isStart = node === startContainer;
       const isEnd = node === endContainer;
       if (isStart && isEnd) {
-        if (!deleted) out += text.slice(startOffset, endOffset);
+        if (!excluded) out += text.slice(startOffset, endOffset);
         started = true;
         done = true;
         return;
       }
       if (isStart) {
         started = true;
-        if (!deleted) out += text.slice(startOffset);
+        if (!excluded) out += text.slice(startOffset);
         return;
       }
       if (isEnd) {
-        if (started && !deleted) out += text.slice(0, endOffset);
+        if (started && !excluded) out += text.slice(0, endOffset);
         done = true;
         return;
       }
-      if (started && !deleted) out += text;
+      if (started && !excluded) out += text;
       return;
     }
 
     const isStart = node === startContainer;
     const isEnd = node === endContainer;
-    const nextDeleted = deleted || isDiffDelElement(node);
+    const nextExcluded = excluded || isExcludedAnchorElement(node);
     const children = node.childNodes;
     for (let i = 0; i <= children.length; i += 1) {
       if (isStart && i === startOffset) started = true;
@@ -125,7 +150,7 @@ export function rangeTextExcludingDeleted(range: Range): string {
         break;
       }
       if (i < children.length && !done) {
-        walk(children[i]!, nextDeleted);
+        walk(children[i]!, nextExcluded);
       }
     }
   };

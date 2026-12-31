@@ -46,6 +46,7 @@ import { CommentList, type CommentActions } from "./comment-list";
 import { HtmlDoc } from "./html-doc";
 import { htmlFileLink } from "./html-links";
 import { MarkdownDoc, type MarkdownDocument, type Point } from "./markdown-doc";
+import { computeNavigableChanges } from "./markdown-diff-helpers";
 import { MarkdownSourceDiff } from "./markdown-source-diff";
 import { documentRoot } from "./md-blocks";
 import { PagesDoc, type PageMode } from "./pages-doc";
@@ -800,15 +801,24 @@ export function Workspace({
     return diffMarkdownBlocks(compareOldContent, compareNewContent);
   }, [compareEnabled, compareOldContent, compareNewContent]);
 
-  const changeCount = diffResult?.stats.changeCount ?? 0;
+  const navigableChanges = useMemo(
+    () =>
+      diffResult
+        ? computeNavigableChanges(diffResult.blocks, { hideRemoved, diffLayout })
+        : [],
+    [diffResult, hideRemoved, diffLayout],
+  );
+
+  useEffect(() => {
+    setActiveChangeIndex(null);
+  }, [diffKey]);
 
   useEffect(() => {
     setActiveChangeIndex((current) => {
-      if (changeCount === 0) return null;
-      if (current !== null && current >= changeCount) return null;
-      return current;
+      if (current === null) return null;
+      return navigableChanges.includes(current) ? current : null;
     });
-  }, [changeCount, resolvedBaseline, resolvedTarget]);
+  }, [navigableChanges]);
 
   // Clear pending text-selection composer when entering Source mode or historical comparison.
   useEffect(() => {
@@ -857,18 +867,24 @@ export function Workspace({
   }, [defaultBaseline, diffResult, baselineSelection.kind, resolvedTarget.kind, revisions, currentHash]);
 
   const goPrevChange = useCallback(() => {
-    if (changeCount === 0) return;
-    setActiveChangeIndex((current) =>
-      current === null ? changeCount - 1 : (current - 1 + changeCount) % changeCount,
-    );
+    if (navigableChanges.length === 0) return;
+    setActiveChangeIndex((current) => {
+      const pos = current === null ? -1 : navigableChanges.indexOf(current);
+      const nextPos = pos <= 0 ? navigableChanges.length - 1 : pos - 1;
+      return navigableChanges[nextPos]!;
+    });
     setActiveChangeRequest((value) => value + 1);
-  }, [changeCount]);
+  }, [navigableChanges]);
 
   const goNextChange = useCallback(() => {
-    if (changeCount === 0) return;
-    setActiveChangeIndex((current) => (current === null ? 0 : (current + 1) % changeCount));
+    if (navigableChanges.length === 0) return;
+    setActiveChangeIndex((current) => {
+      const pos = current === null ? -1 : navigableChanges.indexOf(current);
+      const nextPos = pos < 0 || pos >= navigableChanges.length - 1 ? 0 : pos + 1;
+      return navigableChanges[nextPos]!;
+    });
     setActiveChangeRequest((value) => value + 1);
-  }, [changeCount]);
+  }, [navigableChanges]);
 
   const saveSnapshot = useCallback(async () => {
     if (savingSnapshot) return;
@@ -1449,6 +1465,7 @@ export function Workspace({
           targetSelection={resolvedTarget}
           stats={diffResult?.stats ?? null}
           loadingCompare={loadingCompare}
+          navigableChanges={navigableChanges}
           activeChangeIndex={activeChangeIndex}
           diffLayout={diffLayout}
           hideRemoved={hideRemoved}

@@ -604,12 +604,27 @@ function TableDiffView({
     return true;
   });
 
+  let lastNonRemovedColPos = -1;
+  for (let i = visibleColumns.length - 1; i >= 0; i -= 1) {
+    if (visibleColumns[i]!.col.kind !== "removed") {
+      lastNonRemovedColPos = i;
+      break;
+    }
+  }
+  let lastNonRemovedRowPos = -1;
+  for (let i = visibleRows.length - 1; i >= 0; i -= 1) {
+    if (visibleRows[i]!.kind !== "removed") {
+      lastNonRemovedRowPos = i;
+      break;
+    }
+  }
+
   return (
     <div className="doc-review-diff-table-wrap my-1 overflow-x-auto rounded-md border border-border">
       <table className="doc-review-diff-table w-full border-collapse text-sm">
         <thead>
           <tr className="border-b border-border bg-muted/35">
-            {visibleColumns.map(({ col, idx }) => {
+            {visibleColumns.map(({ col, idx }, colPos) => {
               const headerCell = diff.header[idx]!;
               const isRemovedCol = col.kind === "removed";
               const isAddedCol = col.kind === "added";
@@ -620,6 +635,7 @@ function TableDiffView({
                   className={cn(
                     "border-r border-border/60 px-3 py-2 font-semibold last:border-r-0",
                     alignClass(col.align),
+                    colPos === lastNonRemovedColPos && "doc-review-diff-last-live-col",
                     isAddedCol && "doc-review-diff-col-added",
                     isRemovedCol && "doc-review-diff-col-removed",
                   )}
@@ -668,11 +684,12 @@ function TableDiffView({
                 data-diff-del={isRemovedRow ? "" : undefined}
                 className={cn(
                   "border-b border-border/70 last:border-b-0",
+                  rowIdx === lastNonRemovedRowPos && "doc-review-diff-last-live-row",
                   isAddedRow && "doc-review-diff-row-added",
                   isRemovedRow && "doc-review-diff-row-removed",
                 )}
               >
-                {visibleColumns.map(({ col, idx }) => {
+                {visibleColumns.map(({ col, idx }, colPos) => {
                   const cell = row.cells[idx]!;
                   const isRemovedCol = col.kind === "removed";
                   const isAddedCol = col.kind === "added";
@@ -683,6 +700,7 @@ function TableDiffView({
                       className={cn(
                         "border-r border-border/50 px-3 py-1.5 align-top last:border-r-0",
                         alignClass(col.align),
+                        colPos === lastNonRemovedColPos && "doc-review-diff-last-live-col",
                         !isAddedRow && !isRemovedRow && isAddedCol && "doc-review-diff-col-added",
                         !isAddedRow && !isRemovedRow && isRemovedCol && "doc-review-diff-col-removed",
                       )}
@@ -756,6 +774,7 @@ function NestedBlocksDiff({
   linkDocument: MarkdownDocument;
   depth: number;
 }) {
+  const t = useMessages(messages);
   const nested = useMemo(
     () => diffMarkdownBlocks(oldMarkdown, newMarkdown),
     [oldMarkdown, newMarkdown],
@@ -766,7 +785,27 @@ function NestedBlocksDiff({
   return (
     <div className="space-y-2">
       {nested.blocks.map((block, index) => {
-        if (block.kind === "moved-from") return null;
+        if (block.kind === "moved-from") {
+          if (side === "new") return null;
+          const preview = extractPreviewSnippet(block.oldBlock.rawMarkdown, 56);
+          return (
+            <div
+              key={`nmf-${block.moveId}-${index}`}
+              data-diff-del=""
+              className="select-none"
+            >
+              <div className="doc-review-diff-moved-from-pill inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px]">
+                <Icon name="MoveTo" className="size-3 shrink-0 opacity-75" />
+                <span className="shrink-0 font-medium">{t.movedElsewhere}</span>
+                {preview ? (
+                  <span className="min-w-0 truncate opacity-75">
+                    : &ldquo;{preview}&rdquo;
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          );
+        }
         if (block.kind === "equal") {
           const md = rewriteImages(
             side === "old" ? block.oldBlock.markdown : block.newBlock.markdown,
@@ -797,6 +836,41 @@ function NestedBlocksDiff({
                 content={rewriteImages(block.oldBlock.markdown, assetBaseUrl)}
                 experimental_document={linkDocument}
               />
+            </div>
+          );
+        }
+        if (block.kind === "moved") {
+          return (
+            <div
+              key={`nmov-${block.moveId}-${index}`}
+              className="border-l-2 border-sky-500/60 pl-2"
+            >
+              <div data-diff-ui="" className="mb-1 flex items-center gap-1.5 select-none">
+                <span className="doc-review-diff-moved-pill inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium">
+                  <Icon name="MoveTo" className="size-3 shrink-0" />
+                  {block.edited ? t.movedAndEdited : t.moved}
+                </span>
+              </div>
+              {block.edited ? (
+                <ModifiedBlockContent
+                  oldMarkdown={block.oldBlock.markdown}
+                  newMarkdown={block.newBlock.markdown}
+                  oldRawMarkdown={block.oldBlock.rawMarkdown}
+                  newRawMarkdown={block.newBlock.rawMarkdown}
+                  side={side}
+                  assetBaseUrl={assetBaseUrl}
+                  linkDocument={linkDocument}
+                  depth={depth + 1}
+                />
+              ) : (
+                <Markdown
+                  content={rewriteImages(
+                    side === "old" ? block.oldBlock.markdown : block.newBlock.markdown,
+                    assetBaseUrl,
+                  )}
+                  experimental_document={linkDocument}
+                />
+              )}
             </div>
           );
         }
@@ -1254,7 +1328,10 @@ function CodeBlockDiffView({
     }
 
     return (
-      <div className="doc-review-diff-code-block overflow-hidden rounded-md border border-border">
+      <div
+        data-diff-code-opaque=""
+        className="doc-review-diff-code-block overflow-hidden rounded-md border border-border"
+      >
         {langChanged ? (
           <div
             data-diff-del=""
@@ -1602,25 +1679,20 @@ const RemovedGroupBlock = memo(function RemovedGroupBlock({
       )}
     >
       {!expanded ? (
-        <>
-          {group.changeIndices.slice(1).map((ci) => (
-            <span key={ci} data-diff-change={ci} className="sr-only" />
-          ))}
-          <button
-            type="button"
-            onClick={() => setExpanded(true)}
-            className="doc-review-diff-removed-pill inline-flex max-w-full items-center gap-1.5 rounded-md border px-2.5 py-1 text-left text-xs transition-colors"
-          >
-            <Icon name="ChevronRight" className="size-3.5 shrink-0" />
-            <span className="shrink-0 font-medium">{t.removedLines(group.totalLines)}</span>
-            {group.preview ? (
-              <span className="min-w-0 truncate opacity-70">
-                : &ldquo;{group.preview}&rdquo;
-              </span>
-            ) : null}
-            <span className="shrink-0 opacity-75">— {t.show}</span>
-          </button>
-        </>
+        <button
+          type="button"
+          onClick={() => setExpanded(true)}
+          className="doc-review-diff-removed-pill inline-flex max-w-full items-center gap-1.5 rounded-md border px-2.5 py-1 text-left text-xs transition-colors"
+        >
+          <Icon name="ChevronRight" className="size-3.5 shrink-0" />
+          <span className="shrink-0 font-medium">{t.removedLines(group.totalLines)}</span>
+          {group.preview ? (
+            <span className="min-w-0 truncate opacity-70">
+              : &ldquo;{group.preview}&rdquo;
+            </span>
+          ) : null}
+          <span className="shrink-0 opacity-75">— {t.show}</span>
+        </button>
       ) : (
         <div className="doc-review-diff-removed">
           {autoCollapsed ? (
@@ -1638,10 +1710,7 @@ const RemovedGroupBlock = memo(function RemovedGroupBlock({
           ) : null}
           <div className="doc-review-diff-removed-body space-y-2.5">
             {renderedBlocks.map((item, idx) => (
-              <div
-                key={`${item.start}-${idx}`}
-                data-diff-change={idx > 0 ? item.changeIndex : undefined}
-              >
+              <div key={`${item.start}-${idx}`}>
                 <Markdown content={item.markdown} experimental_document={linkDocument} />
               </div>
             ))}
@@ -1825,7 +1894,6 @@ export interface MarkdownDiffBlocksProps {
   newContent: string;
   assetBaseUrl: string | null;
   linkDocument?: MarkdownDocument;
-  hideRemoved: boolean;
   activeChangeIndex: number | null;
   diffResult?: MarkdownDiffResult;
 }
@@ -1874,8 +1942,7 @@ export function MarkdownDiffBlocks({
           );
         }
         if (item.kind === "removed-group") {
-          const isActive =
-            activeChangeIndex !== null && item.changeIndices.includes(activeChangeIndex);
+          const isActive = activeChangeIndex === item.firstChangeIndex;
           return (
             <RemovedGroupBlock
               key={`${keyPrefix}rmg:${item.firstChangeIndex}:${item.blocks.length}`}

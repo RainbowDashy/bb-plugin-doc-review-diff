@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   contextAround,
   findQuoteRange,
+  isExcludedFromAnchors,
   isInsideDeleted,
   rangeTextExcludingDeleted,
 } from "./text-ranges";
@@ -176,5 +177,58 @@ describe("text-ranges diff awareness", () => {
     );
     expect(ctx.prefix).toBe("Before");
     expect(ctx.suffix).toBe("after.");
+  });
+
+  it("excludes [data-diff-code-opaque] from anchors and quote extraction without marking it as deleted", () => {
+    const before = textNode("Intro ");
+    const lineNum = textNode("12 ");
+    const oldLine = textNode("-const x = 1;");
+    const newLine = textNode("+const x = 2;");
+    const after = textNode(" outro.");
+    const opaqueCode = el({ "data-diff-code-opaque": "" }, [
+      el({}, [lineNum]),
+      el({}, [oldLine]),
+      el({}, [newLine]),
+    ]);
+    const block = el({ "data-block": "" }, [before, opaqueCode, after]);
+
+    // Opaque code blocks are excluded from anchors, NOT treated as [data-diff-del]
+    // (so Clean mode never hides them).
+    expect(isExcludedFromAnchors(newLine as unknown as Node)).toBe(true);
+    expect(isExcludedFromAnchors(opaqueCode as unknown as Node)).toBe(true);
+    expect(isInsideDeleted(newLine as unknown as Node)).toBe(false);
+    expect(isInsideDeleted(opaqueCode as unknown as Node)).toBe(false);
+
+    // Selection spanning across the opaque code block omits line numbers & diff lines.
+    const acrossRange = mockRange();
+    acrossRange.setStart(before as unknown as Node, 0);
+    acrossRange.setEnd(after as unknown as Node, after.data!.length);
+    expect(rangeTextExcludingDeleted(acrossRange)).toBe("Intro  outro.");
+
+    // Selection strictly inside the opaque code block yields empty text.
+    const insideRange = mockRange();
+    insideRange.setStart(newLine as unknown as Node, 0);
+    insideRange.setEnd(newLine as unknown as Node, newLine.data!.length);
+    expect(rangeTextExcludingDeleted(insideRange)).toBe("");
+
+    // Quote matching ignores opaque code text and line numbers, while matching surrounding text.
+    expect(findQuoteRange([block as unknown as Element], "const x = 2;")).toBeNull();
+    expect(findQuoteRange([block as unknown as Element], "12")).toBeNull();
+    const matched = findQuoteRange([block as unknown as Element], "Intro outro.");
+    expect(matched).not.toBeNull();
+    expect(rangeTextExcludingDeleted(matched!)).toBe("Intro  outro.");
+  });
+
+  it("excludes [data-diff-ui] pills from anchors while keeping [data-diff-del] distinct", () => {
+    const pillText = textNode("Moved");
+    const pill = el({ "data-diff-ui": "" }, [pillText]);
+    const body = textNode("Relocated paragraph.");
+    const block = el({ "data-block": "" }, [pill, body]);
+
+    expect(isExcludedFromAnchors(pillText as unknown as Node)).toBe(true);
+    expect(isInsideDeleted(pillText as unknown as Node)).toBe(false);
+    expect(findQuoteRange([block as unknown as Element], "Moved")).toBeNull();
+    const matched = findQuoteRange([block as unknown as Element], "Relocated paragraph.");
+    expect(matched).not.toBeNull();
   });
 });

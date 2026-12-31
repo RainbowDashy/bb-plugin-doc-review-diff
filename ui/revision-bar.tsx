@@ -113,6 +113,7 @@ export function RevisionBar({
   targetSelection,
   stats,
   loadingCompare,
+  navigableChanges,
   activeChangeIndex,
   diffLayout,
   hideRemoved,
@@ -137,6 +138,7 @@ export function RevisionBar({
   targetSelection: TargetSelection;
   stats: { added: number; removed: number; changeCount: number } | null;
   loadingCompare: boolean;
+  navigableChanges: readonly number[];
   activeChangeIndex: number | null;
   diffLayout: "inline" | "split";
   hideRemoved: boolean;
@@ -208,7 +210,9 @@ export function RevisionBar({
     : t.current;
   const targetTitle = targetRev ? revisionTooltip(targetRev, nowMs, lang) : t.targetLabel;
 
-  const changeCount = stats?.changeCount ?? 0;
+  const navigableCount = navigableChanges.length;
+  const activeNavigablePos =
+    activeChangeIndex !== null ? navigableChanges.indexOf(activeChangeIndex) : -1;
   const hasDiffStats = stats !== null && (stats.added > 0 || stats.removed > 0 || stats.changeCount > 0);
 
   return (
@@ -454,7 +458,7 @@ export function RevisionBar({
           <span className="text-muted-foreground">{t.noChanges}</span>
         )}
 
-        {viewMode === "diff" && changeCount > 0 ? (
+        {viewMode === "diff" && navigableCount > 0 ? (
           <div className="inline-flex items-center rounded-md border border-border bg-background p-0.5">
             <button
               type="button"
@@ -466,7 +470,9 @@ export function RevisionBar({
               <Icon name="ArrowUp" className="size-3.5" />
             </button>
             <span className="px-1.5 text-[11px] tabular-nums text-muted-foreground">
-              {activeChangeIndex !== null ? `${activeChangeIndex + 1}/${changeCount}` : `0/${changeCount}`}
+              {activeNavigablePos >= 0
+                ? `${activeNavigablePos + 1}/${navigableCount}`
+                : `0/${navigableCount}`}
             </span>
             <button
               type="button"

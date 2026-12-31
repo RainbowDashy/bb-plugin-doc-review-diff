@@ -103,6 +103,37 @@ function closestBlock(node: Node | null): HTMLElement | null {
   return element?.closest<HTMLElement>("[data-block]") ?? null;
 }
 
+function isInsideOpaqueCode(node: Node | null): boolean {
+  const element = node instanceof Element ? node : node?.parentElement ?? null;
+  return Boolean(element?.closest("[data-diff-code-opaque]"));
+}
+
+/**
+ * Clamps an overlay's `left` coordinate (in `rootEl`'s coordinate space) to stay
+ * within both the scrollable content width and the visible `scrollerEl` viewport.
+ * Ensures menus and composers remain on-screen in horizontally scrolled Split mode.
+ */
+function clampOverlayLeft(
+  rawLeft: number,
+  overlayWidth: number,
+  rootEl: HTMLElement,
+  scrollerEl: HTMLElement | null,
+): number {
+  const box = rootEl.getBoundingClientRect();
+  const contentWidth = Math.max(box.width, rootEl.scrollWidth);
+  let minLeft = 8;
+  let maxLeft = contentWidth - overlayWidth - 8;
+  if (scrollerEl && scrollerEl.clientWidth > 0) {
+    const scrollerRect = scrollerEl.getBoundingClientRect();
+    const visibleLeft = scrollerRect.left - box.left;
+    const visibleRight = visibleLeft + scrollerEl.clientWidth;
+    minLeft = Math.max(minLeft, visibleLeft + 8);
+    maxLeft = Math.min(maxLeft, visibleRight - overlayWidth - 8);
+  }
+  if (maxLeft < minLeft) return Math.max(8, minLeft);
+  return Math.min(Math.max(rawLeft, minLeft), maxLeft);
+}
+
 function caretRangeAt(x: number, y: number): Range | null {
   const doc = document as Document & {
     caretRangeFromPoint?: (x: number, y: number) => Range | null;
@@ -332,6 +363,9 @@ export function MarkdownDoc({
     if (!element || !current || current.rangeCount === 0 || current.isCollapsed) return null;
     const range = current.getRangeAt(0);
     if (!element.contains(range.commonAncestorContainer)) return null;
+    if (isInsideOpaqueCode(range.startContainer) || isInsideOpaqueCode(range.endContainer)) {
+      return null;
+    }
     const quote = rangeTextExcludingDeleted(range).trim();
     const startBlock = closestBlock(range.startContainer);
     const endBlock = closestBlock(range.endContainer);
@@ -345,7 +379,6 @@ export function MarkdownDoc({
     const rects = range.getClientRects();
     const last = rects[rects.length - 1] ?? range.getBoundingClientRect();
     const box = element.getBoundingClientRect();
-    const contentWidth = Math.max(box.width, element.scrollWidth);
     return {
       anchor: {
         kind: "md-text",
@@ -357,7 +390,7 @@ export function MarkdownDoc({
       },
       point: {
         top: last.bottom - box.top + 6,
-        left: Math.min(Math.max(last.right - box.left - 40, 8), Math.max(8, contentWidth - 140)),
+        left: clampOverlayLeft(last.right - box.left - 40, 132, element, scroller.current),
       },
       range: range.cloneRange(),
     };
@@ -386,7 +419,7 @@ export function MarkdownDoc({
     const box = element.getBoundingClientRect();
     setMenu({
       top: event.clientY - box.top,
-      left: Math.min(event.clientX - box.left, box.width - 190),
+      left: clampOverlayLeft(event.clientX - box.left, 190, element, scroller.current),
       candidate,
     });
   };
@@ -469,6 +502,21 @@ export function MarkdownDoc({
   // Under the comment sheet, room below the text lets its last lines scroll into view.
   const covered = coveredBottom > 0 ? Math.round((scroller.current?.clientHeight ?? 0) * coveredBottom) : 0;
 
+  const composerLayout = (() => {
+    if (readOnly || !composer || !composerPoint) return null;
+    const element = root.current;
+    const container = scroller.current;
+    if (!element) {
+      return { top: composerPoint.top, left: Math.max(composerPoint.left, 8), width: undefined as number | undefined };
+    }
+    const box = element.getBoundingClientRect();
+    const viewportWidth =
+      container && container.clientWidth > 0 ? container.clientWidth : Math.max(box.width, element.scrollWidth);
+    const width = viewportWidth > 0 ? Math.min(352, Math.max(160, viewportWidth - 16)) : 352;
+    const left = clampOverlayLeft(composerPoint.left, width, element, container);
+    return { top: composerPoint.top, left, width };
+  })();
+
   return (
     <div
       ref={root}
@@ -527,7 +575,6 @@ export function MarkdownDoc({
             newContent={content}
             assetBaseUrl={assetBaseUrl}
             linkDocument={linkDocument}
-            hideRemoved={diff.hideRemoved}
             activeChangeIndex={diff.activeChangeIndex}
             diffResult={diff.diffResult}
           />
@@ -577,12 +624,13 @@ export function MarkdownDoc({
           {t.comment}
         </button>
       ) : null}
-      {!readOnly && composer && composerPoint ? (
+      {composerLayout ? (
         <div
-          className="absolute z-20 w-[min(22rem,calc(100%-1rem))]"
+          className="absolute z-20"
           style={{
-            top: composerPoint.top,
-            left: `min(${Math.max(composerPoint.left, 8)}px, calc(100% - min(22rem, calc(100% - 1rem)) - 0.5rem))`,
+            top: composerLayout.top,
+            left: composerLayout.left,
+            width: composerLayout.width ?? "min(22rem, calc(100% - 1rem))",
           }}
         >
           {composer}

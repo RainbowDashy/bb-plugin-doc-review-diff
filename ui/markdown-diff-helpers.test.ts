@@ -6,6 +6,7 @@ import {
   alignEqualRunStyles,
   classifyHref,
   codeLanguagePath,
+  computeNavigableChanges,
   diffInlineStyles,
   diffListItems,
   extractPreviewSnippet,
@@ -49,16 +50,32 @@ describe("sanitizeLinkHref and classifyHref", () => {
     expect(classifyHref("docs/a.md")).toBe("relative");
   });
 
-  it("blocks javascript:, data:, vbscript:, protocol-relative URLs, and control-char smuggling", () => {
+  it("blocks javascript:, data:, vbscript:, leading /, protocol-relative URLs, entity smuggling, and control-char smuggling", () => {
     expect(sanitizeLinkHref("javascript:alert(1)")).toBeUndefined();
     expect(sanitizeLinkHref("  JavaScript:void(0)")).toBeUndefined();
     expect(sanitizeLinkHref("data:text/html,<script>alert(1)</script>")).toBeUndefined();
     expect(sanitizeLinkHref("vbscript:msgbox(1)")).toBeUndefined();
     expect(sanitizeLinkHref("file:///etc/passwd")).toBeUndefined();
     expect(sanitizeLinkHref("//evil.example/phish")).toBeUndefined();
+    expect(sanitizeLinkHref("/etc/passwd")).toBeUndefined();
+    expect(sanitizeLinkHref("/docs/spec.md")).toBeUndefined();
+    expect(sanitizeLinkHref("\\windows\\system32")).toBeUndefined();
+    expect(sanitizeLinkHref("javascript&colon;alert(1)")).toBeUndefined();
+    expect(sanitizeLinkHref("javascript&#58;alert(1)")).toBeUndefined();
+    expect(sanitizeLinkHref("javascript&#x3a;alert(1)")).toBeUndefined();
+    expect(sanitizeLinkHref("javascript&#58alert(1)")).toBeUndefined();
+    expect(sanitizeLinkHref("&#106;avascript:alert(1)")).toBeUndefined();
+    expect(sanitizeLinkHref("java&#09;script:alert(1)")).toBeUndefined();
     expect(sanitizeLinkHref("java\tscript:alert(1)")).toBeUndefined();
     expect(sanitizeLinkHref("java\nscript:alert(1)")).toBeUndefined();
     expect(sanitizeLinkHref("")).toBeUndefined();
+
+    // Entities after the scheme/path delimiter remain valid for safe URLs.
+    expect(sanitizeLinkHref("https://example.com/a?x=1&amp;y=2")).toBe(
+      "https://example.com/a?x=1&amp;y=2",
+    );
+    expect(sanitizeLinkHref("docs/a&amp;b.md")).toBe("docs/a&amp;b.md");
+    expect(sanitizeLinkHref("mailto:a&amp;b@example.com")).toBe("mailto:a&amp;b@example.com");
   });
 });
 
@@ -95,6 +112,12 @@ describe("resolveImageSrc and inline HTML flattening", () => {
     const base = "https://local.bb/assets/doc1";
     expect(resolveImageSrc("./arch.png", base)).toBe("https://local.bb/assets/doc1/arch.png");
     expect(resolveImageSrc("../secret.png", base)).toBeNull();
+    expect(resolveImageSrc("..\\secret.png", base)).toBeNull();
+    expect(resolveImageSrc("images\\..\\..\\secret.png", base)).toBeNull();
+    expect(resolveImageSrc("\\etc\\passwd", base)).toBeNull();
+    expect(resolveImageSrc("images\\arch.png", base)).toBe(
+      "https://local.bb/assets/doc1/images/arch.png",
+    );
     expect(resolveImageSrc("javascript:alert(1)", base)).toBeNull();
     expect(resolveImageSrc("data:image/svg+xml,<svg/>", base)).toBeNull();
 
@@ -232,5 +255,80 @@ describe("removed-block grouping, preview snippets, callouts, and code paths", (
     expect(codeLanguagePath("bash title=run.sh")).toBe("snippet.sh");
     expect(codeLanguagePath("dockerfile")).toBe("Dockerfile");
     expect(codeLanguagePath("")).toBe("snippet.txt");
+  });
+});
+
+describe("computeNavigableChanges", () => {
+  const sampleBlocks: DiffBlock[] = [
+    {
+      kind: "equal",
+      oldBlock: { start: 1, end: 1, markdown: "# Title", rawMarkdown: "# Title" },
+      newBlock: { start: 1, end: 1, markdown: "# Title", rawMarkdown: "# Title" },
+    },
+    {
+      kind: "removed",
+      oldBlock: { start: 3, end: 4, markdown: "Removed A", rawMarkdown: "Removed A" },
+      changeIndex: 0,
+    },
+    {
+      kind: "removed",
+      oldBlock: { start: 6, end: 7, markdown: "Removed B", rawMarkdown: "Removed B" },
+      changeIndex: 1,
+    },
+    {
+      kind: "moved-from",
+      oldBlock: { start: 9, end: 9, markdown: "Relocated", rawMarkdown: "Relocated" },
+      moveId: 1,
+    },
+    {
+      kind: "added",
+      newBlock: { start: 3, end: 3, markdown: "Added", rawMarkdown: "Added" },
+      changeIndex: 2,
+    },
+    {
+      kind: "modified",
+      oldBlock: { start: 11, end: 11, markdown: "Old", rawMarkdown: "Old" },
+      newBlock: { start: 5, end: 5, markdown: "New", rawMarkdown: "New" },
+      changeIndex: 3,
+    },
+    {
+      kind: "moved",
+      oldBlock: { start: 9, end: 9, markdown: "Relocated", rawMarkdown: "Relocated" },
+      newBlock: { start: 7, end: 7, markdown: "Relocated", rawMarkdown: "Relocated" },
+      moveId: 1,
+      edited: false,
+      changeIndex: 4,
+    },
+    {
+      kind: "removed",
+      oldBlock: { start: 13, end: 13, markdown: "Tail removed", rawMarkdown: "Tail removed" },
+      changeIndex: 5,
+    },
+  ];
+
+  it("emits one stop per removed-group in inline mode when removed blocks are shown", () => {
+    expect(
+      computeNavigableChanges(sampleBlocks, { hideRemoved: false, diffLayout: "inline" }),
+    ).toEqual([0, 2, 3, 4, 5]);
+  });
+
+  it("skips removed-groups entirely in inline mode when hideRemoved is enabled", () => {
+    expect(
+      computeNavigableChanges(sampleBlocks, { hideRemoved: true, diffLayout: "inline" }),
+    ).toEqual([2, 3, 4]);
+
+    const onlyRemoved = sampleBlocks.filter((b) => b.kind === "removed");
+    expect(
+      computeNavigableChanges(onlyRemoved, { hideRemoved: true, diffLayout: "inline" }),
+    ).toEqual([]);
+  });
+
+  it("emits every added, removed, modified, and moved block in split mode regardless of hideRemoved", () => {
+    expect(
+      computeNavigableChanges(sampleBlocks, { hideRemoved: false, diffLayout: "split" }),
+    ).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(
+      computeNavigableChanges(sampleBlocks, { hideRemoved: true, diffLayout: "split" }),
+    ).toEqual([0, 1, 2, 3, 4, 5]);
   });
 });

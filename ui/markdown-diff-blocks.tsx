@@ -831,6 +831,9 @@ export function MarkdownDiffBlocks({
             />
           );
         }
+        if (block.kind === "moved-from") {
+          return null;
+        }
         const isActive = activeChangeIndex === block.changeIndex;
         if (block.kind === "added") {
           return (
@@ -855,10 +858,19 @@ export function MarkdownDiffBlocks({
             />
           );
         }
+        const modifiedBlock: Extract<DiffBlock, { kind: "modified" }> =
+          block.kind === "moved"
+            ? {
+                kind: "modified",
+                oldBlock: block.oldBlock,
+                newBlock: block.newBlock,
+                changeIndex: block.changeIndex,
+              }
+            : block;
         return (
           <ModifiedDiffBlock
-            key={`${keyPrefix}mod:${block.newBlock.start}:${block.changeIndex}`}
-            block={block}
+            key={`${keyPrefix}${block.kind === "moved" ? "mov" : "mod"}:${block.newBlock.start}:${block.changeIndex}`}
+            block={modifiedBlock}
             assetBaseUrl={assetBaseUrl}
             linkDocument={linkDocument}
             hideRemoved={hideRemoved}

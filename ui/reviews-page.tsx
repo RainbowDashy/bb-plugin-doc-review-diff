@@ -1,4 +1,4 @@
-// The "Doc Review" sidebar page: files with comments and where they stand,
+// The "Doc Review Diff" sidebar page: files with comments and where they stand,
 // recent files, a folder browser, a field to open any file by path, and a
 // full-page view of one file.
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
@@ -18,7 +18,7 @@ import { docKindFor, type ReviewDoc } from "../src/types";
 import { Workspace } from "./review-opener";
 import { errorText, useDocVersion, useReviewRpc } from "./use-review";
 
-export const PANEL_PATH = "doc-review";
+export const PANEL_PATH = "doc-review-diff";
 
 const HOST_SOURCE: PluginFileOpenerSource = {
   kind: "host",

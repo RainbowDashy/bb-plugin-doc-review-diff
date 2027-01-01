@@ -1,43 +1,46 @@
 {
-  "name": "bb-plugin-doc-review",
-  "version": "0.8.2",
-  "description": "Read and comment on Markdown, PDF, Word, PowerPoint, Excel, and HTML files in a panel tab, hand every comment to an agent in one message, or send them to someone as a PDF with comments.",
+  "name": "bb-plugin-doc-review-diff",
+  "version": "0.1.0",
+  "description": "Review and comment on Markdown, PDF, Office, and HTML files beside chat, with timestamped snapshots and inline or split Markdown diffs.",
   "license": "MIT",
-  "author": "Foma",
+  "author": "RainbowDashy",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/xMinor-1/bb-plugins.git",
-    "directory": "plugins/doc-review"
+    "url": "git+https://github.com/RainbowDashy/bb-plugin-doc-review-diff.git"
   },
   "type": "module",
   "keywords": [
     "bb-plugin",
+    "markdown",
+    "diff",
     "review",
     "comments",
-    "viewer",
-    "markdown",
+    "snapshots",
     "pdf",
-    "word",
     "docx",
-    "powerpoint",
-    "pptx",
-    "excel",
     "xlsx",
-    "annotations",
-    "export"
+    "html",
+    "annotations"
   ],
   "engines": {
     "bb": ">=0.43",
     "bbPluginSdk": ">=0.4.104"
   },
   "bb": {
-    "name": "Doc Review",
-    "description": "Read and comment on Markdown, PDF, Word, PowerPoint, Excel, and HTML files in a panel tab, hand every comment to an agent in one message, or send them to someone as a PDF with comments.",
+    "name": "Doc Review Diff",
+    "description": "Review and comment on Markdown, PDF, Office, and HTML files beside chat, with timestamped snapshots and inline or split Markdown diffs.",
     "branding": {
       "icon": "./icon.svg"
     },
     "server": "./server.ts",
     "app": "./app.tsx"
+  },
+  "bbMarketplace": {
+    "category": "file-viewers-and-editors",
+    "secondaryCategories": [
+      "code-and-reviews"
+    ],
+    "screenshots": []
   },
   "scripts": {
     "build": "env -u BB_CLI bb plugin build .",

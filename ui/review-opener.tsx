@@ -82,10 +82,10 @@ const MODE_LABELS_MIN_PX = 860;
 /** How much of the view the comment sheet covers on a narrow panel. */
 const SHEET_SHARE = 0.55;
 /** Whether the comment list beside the document is tucked away, kept across files. */
-const LIST_HIDDEN_KEY = "doc-review:list-hidden";
+const LIST_HIDDEN_KEY = "doc-review-diff:list-hidden";
 
-/** The Doc Review page's path (reviews-page.tsx), where a document opens on its own. */
-const PAGE_PATH = "doc-review";
+/** The Doc Review Diff page's path (reviews-page.tsx), where a document opens on its own. */
+const PAGE_PATH = "doc-review-diff";
 
 const TOOL_ICONS: Record<DrawTool, string> = { pen: "Edit", line: "Line", arrow: "ArrowUpRight", rect: "Square" };
 
@@ -155,8 +155,8 @@ const messages = defineMessages(
     commentsTitle: "Comments",
     closeComments: "Close comments",
     backToReview: "Back to review",
-    couldNotOpen: (reason: string) => `Doc Review could not open this file: ${reason}`,
-    linkOutside: "This link points outside the document's folder, so Doc Review does not open it.",
+    couldNotOpen: (reason: string) => `Doc Review Diff could not open this file: ${reason}`,
+    linkOutside: "This link points outside the document's folder, so Doc Review Diff does not open it.",
     linkNotOpened: "bb could not open this file in its preview.",
     mdViewMode: "Markdown view",
     mdRead: "Read",
@@ -235,8 +235,8 @@ const messages = defineMessages(
     commentsTitle: "Комментарии",
     closeComments: "Закрыть комментарии",
     backToReview: "Назад к ревью",
-    couldNotOpen: (reason) => `Doc Review не смог открыть файл: ${reason}`,
-    linkOutside: "Ссылка ведёт за пределы папки документа, Doc Review её не открывает.",
+    couldNotOpen: (reason) => `Doc Review Diff не смог открыть файл: ${reason}`,
+    linkOutside: "Ссылка ведёт за пределы папки документа, Doc Review Diff её не открывает.",
     linkNotOpened: "bb не смог открыть этот файл в просмотре.",
     mdViewMode: "Режим просмотра Markdown",
     mdRead: "Чтение",

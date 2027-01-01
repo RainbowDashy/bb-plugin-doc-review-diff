@@ -404,9 +404,9 @@ export const BRIDGE_SCRIPT = String.raw`(function () {
     var style = document.createElement("style");
     style.setAttribute("data-doc-review-ui", "");
     style.textContent =
-      "::highlight(doc-review-comment){background-color:rgba(" + ACCENT + ",0.22)}" +
-      "::highlight(doc-review-active){background-color:rgba(" + ACCENT + ",0.42)}" +
-      "::highlight(doc-review-pending){background-color:rgba(" + ACCENT + ",0.32)}" +
+      "::highlight(doc-review-diff-comment){background-color:rgba(" + ACCENT + ",0.22)}" +
+      "::highlight(doc-review-diff-active){background-color:rgba(" + ACCENT + ",0.42)}" +
+      "::highlight(doc-review-diff-pending){background-color:rgba(" + ACCENT + ",0.32)}" +
       "html[data-doc-review-mode=element],html[data-doc-review-mode=element] *{cursor:crosshair!important}";
     (document.head || document.documentElement).appendChild(style);
     var root = document.createElement("div");
@@ -442,8 +442,8 @@ export const BRIDGE_SCRIPT = String.raw`(function () {
     if (!registry || !Highlight) return;
     ["comment", "active", "pending"].forEach(function (name) {
       var ranges = layers[name];
-      if (ranges.length) registry.set("doc-review-" + name, new (Function.prototype.bind.apply(Highlight, [null].concat(ranges)))());
-      else registry.delete("doc-review-" + name);
+      if (ranges.length) registry.set("doc-review-diff-" + name, new (Function.prototype.bind.apply(Highlight, [null].concat(ranges)))());
+      else registry.delete("doc-review-diff-" + name);
     });
   }
   function box(left, top, width, height, css) {

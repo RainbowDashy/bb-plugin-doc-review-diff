@@ -1,4 +1,4 @@
-// The Doc Review tab for files attached in the chat. bb opens an attachment's
+// The Doc Review Diff tab for files attached in the chat. bb opens an attachment's
 // chip in its own preview, so this tab lists the thread's attached files and
 // opens the chosen one for review: a copy in the thread's storage, made by
 // the server (src/attachments.ts), shown by the same view as any file.
@@ -31,7 +31,7 @@ const messages = defineMessages(
     attachedFiles: "Attached files",
     inThisChat: "Files attached in this chat",
     onThisMessage: "Files on this message",
-    copyNote: "Doc Review opens a copy kept with this chat, so the agent works on the file you comment on.",
+    copyNote: "Doc Review Diff opens a copy kept with this chat, so the agent works on the file you comment on.",
     noFiles: "No files are attached in this chat yet.",
     notDocument: "Not a document",
   },
@@ -41,7 +41,7 @@ const messages = defineMessages(
     attachedFiles: "Вложенные файлы",
     inThisChat: "Файлы, вложенные в этот тред",
     onThisMessage: "Файлы этого сообщения",
-    copyNote: "Doc Review открывает копию, которая хранится с этим тредом, — агент правит тот же файл, который вы комментируете.",
+    copyNote: "Doc Review Diff открывает копию, которая хранится с этим тредом, — агент правит тот же файл, который вы комментируете.",
     noFiles: "В этом треде пока нет вложенных файлов.",
     notDocument: "Не документ",
   },

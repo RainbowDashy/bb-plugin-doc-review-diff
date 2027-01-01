@@ -1,4 +1,4 @@
-// `bb doc-review` — how agents read review comments and report back.
+// `bb doc-review-diff` — how agents read review comments and report back.
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -157,9 +157,9 @@ export function reviewCli(options: {
 
   return defineCli({
     name: CLI_NAME,
-    summary: "Read review comments left on files in the Doc Review panel and report fixes",
+    summary: "Read review comments left on files in the Doc Review Diff panel and report fixes",
     description:
-      "Comments are left on Markdown, PDF, Word, PowerPoint, Excel, and HTML files in bb's Doc Review panel and handed to an agent. Close each handled comment with `resolve`, or answer with `reply` when it cannot be applied. Notes go into the comment's thread, where the user can answer back; a follow-up arrives with the thread so far. `export` writes a PDF with the comments in it to send to someone, and `import` brings in the comments of such a PDF from another reviewer.",
+      "Comments are left on Markdown, PDF, Word, PowerPoint, Excel, and HTML files in bb's Doc Review Diff panel and handed to an agent. Close each handled comment with `resolve`, or answer with `reply` when it cannot be applied. Notes go into the comment's thread, where the user can answer back; a follow-up arrives with the thread so far. `export` writes a PDF with the comments in it to send to someone, and `import` brings in the comments of such a PDF from another reviewer.",
     commands: {
       list: cliCommand({
         summary: "List review comments (default: the ones sent to this thread and still waiting)",
@@ -273,7 +273,7 @@ export function reviewCli(options: {
       }),
       export: cliCommand({
         summary:
-          "Write a PDF of a PDF, Word, or PowerPoint file with its review comments in it, to send to someone; Doc Review in another bb imports them from it",
+          "Write a PDF of a PDF, Word, or PowerPoint file with its review comments in it, to send to someone; Doc Review Diff in another bb imports them from it",
         positionals: [{ name: "file", description: "The reviewed file (absolute, or relative to the current directory)", required: true }],
         options: {
           out: {
@@ -308,7 +308,7 @@ export function reviewCli(options: {
       }),
       import: cliCommand({
         summary:
-          "Bring in the comments a PDF exported by Doc Review carries: into that PDF, or with --into into the file they were written on (the .pptx or .docx)",
+          "Bring in the comments a PDF exported by Doc Review Diff carries: into that PDF, or with --into into the file they were written on (the .pptx or .docx)",
         positionals: [{ name: "pdf", description: "The PDF with comments (absolute, or relative to the current directory)", required: true }],
         options: {
           into: { type: "string", description: "The file to put the comments on (default: the PDF itself)" },
@@ -326,7 +326,7 @@ export function reviewCli(options: {
             exitCode: 0,
             stdout:
               `Imported into ${target.absPath}: ${result.added} new comment${result.added === 1 ? "" : "s"}, ${result.updated} with new replies.` +
-              (result.added > 0 ? " New ones wait as drafts in Doc Review." : ""),
+              (result.added > 0 ? " New ones wait as drafts in Doc Review Diff." : ""),
           };
         },
       }),

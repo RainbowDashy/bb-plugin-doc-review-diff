@@ -132,5 +132,7 @@ describe("comments on a live site", () => {
     expect(text).toContain("[c_web] Element <button>, /room/42 · text: «Start»");
     expect(text).toContain("Page: https://retro.example.com/room/42?tab=board\n");
     expect(text).toContain("live site opened in bb's browser");
+    expect(text).toContain('`bb doc-review-diff resolve <id> --note "what changed"`');
+    expect(text).toContain('`bb doc-review-diff reply <id> --note "question or reason"`');
   });
 });

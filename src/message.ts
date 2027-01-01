@@ -1,7 +1,7 @@
 // The message an agent receives: one block per comment with its place in the
 // file, the quoted text, the requested change, and the conversation so far
 // when the user answers in a comment's thread, followed by how to report back
-// through `bb doc-review`.
+// through `bb doc-review-diff`.
 import path from "node:path";
 import {
   anchorLabel,
@@ -13,7 +13,7 @@ import {
   type ReviewComment,
 } from "./types.js";
 
-export const CLI_NAME = "doc-review";
+export const CLI_NAME = "doc-review-diff";
 
 const QUOTE_MAX = 600;
 const HTML_SNIPPET_MAX = 300;

@@ -1,4 +1,4 @@
-// bb-plugin-doc-review — backend entry.
+// bb-plugin-doc-review-diff — backend entry.
 //
 // View and comment on Markdown, PDF, Word, PowerPoint, Excel, and HTML files
 // in a panel tab, then hand the comments to an agent in one message. Viewing
@@ -7,7 +7,7 @@
 // are served into a sandboxed frame with the bridge from src/html-bridge.ts.
 // Comments live
 // in this plugin's SQLite database; the reviewed file is never modified by
-// the plugin. Agents report back with the `bb doc-review` command, and every
+// the plugin. Agents report back with the `bb doc-review-diff` command, and every
 // change reaches open panels through a realtime signal.
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -97,7 +97,7 @@ function siteOf(url: string): string {
     throw new Error("Not a web address.");
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error("Doc Review comments on http and https pages.");
+    throw new Error("Doc Review Diff comments on http and https pages.");
   }
   return parsed.origin;
 }
@@ -283,7 +283,7 @@ export default async function plugin(bb: BbPluginApi) {
     await bb.storage.kv.set(RECENTS_KEY, next);
   }
 
-  /** The host the Doc Review page browses when the user has not picked one. */
+  /** The host the Doc Review Diff page browses when the user has not picked one. */
   async function defaultHostId(): Promise<string> {
     const local = await files.localHostId();
     if (local) return local;
@@ -310,7 +310,7 @@ export default async function plugin(bb: BbPluginApi) {
       const size = (await renderer.pageSizes(doc.id, version, pdf))[n - 1];
       if (!size) return context.text("Not found", 404);
       const width = renderWidth(size, Number.isFinite(requested) ? requested : null);
-      // A PDF exported with comments shows them as Doc Review's own, not twice.
+      // A PDF exported with comments shows them as Doc Review Diff's own, not twice.
       const clean = (await exchange.sharedIn(doc)) !== null;
       const image = await renderer.pageImage(doc.id, version, pdf, n, width, clean);
       const bytes = await readFile(image);
@@ -443,7 +443,7 @@ export default async function plugin(bb: BbPluginApi) {
     async "doc.open"({ path: rawPath, source, remember }) {
       const kind = docKindFor(rawPath);
       if (!kind) {
-        throw new Error("Doc Review opens Markdown, PDF, Word, PowerPoint, Excel, and HTML files.");
+        throw new Error("Doc Review Diff opens Markdown, PDF, Word, PowerPoint, Excel, and HTML files.");
       }
       const { absPath, hostId } = await files.resolve(rawPath, source);
       const doc = store.upsertDoc(hostId, absPath, kind);
@@ -916,7 +916,7 @@ export default async function plugin(bb: BbPluginApi) {
       exchange,
       openDoc: async (absPath, hostId) => {
         const kind = docKindFor(absPath);
-        if (!kind) throw new Error("Doc Review opens Markdown, PDF, Word, PowerPoint, Excel, and HTML files.");
+        if (!kind) throw new Error("Doc Review Diff opens Markdown, PDF, Word, PowerPoint, Excel, and HTML files.");
         const doc = store.upsertDoc(hostId, absPath, kind);
         if ((await files.version(doc)) === null) throw new Error(`No such file: ${absPath}`);
         return doc;

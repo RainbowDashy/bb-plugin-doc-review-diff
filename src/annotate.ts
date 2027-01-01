@@ -838,7 +838,7 @@ export async function annotatePdf(
     await addList(pdf, placed, file.name, file.kind, options.signer, options.fonts, options.lang ?? "en");
     await pdf.attach(new TextEncoder().encode(JSON.stringify(shared)), SHARE_FILE, {
       mimeType: "application/json",
-      description: "Review comments for Doc Review in bb (getbb.app)",
+      description: "Review comments for Doc Review Diff in bb (getbb.app)",
       creationDate: now,
       modificationDate: now,
     });

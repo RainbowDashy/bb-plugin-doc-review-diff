@@ -1,11 +1,11 @@
 /* Highlights for commented text in the Markdown view (CSS Custom Highlight API). */
-::highlight(doc-review-comment) {
+::highlight(doc-review-diff-comment) {
   background-color: color-mix(in oklab, var(--color-primary, var(--primary)) 20%, transparent);
 }
-::highlight(doc-review-active) {
+::highlight(doc-review-diff-active) {
   background-color: color-mix(in oklab, var(--color-primary, var(--primary)) 38%, transparent);
 }
-::highlight(doc-review-pending) {
+::highlight(doc-review-diff-pending) {
   background-color: color-mix(in oklab, var(--color-primary, var(--primary)) 30%, transparent);
 }
 

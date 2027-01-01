@@ -123,7 +123,7 @@ export function createExchange(deps: {
     }
   }
 
-  /** The comments a PDF carries from a Doc Review export, read once per version of the file. */
+  /** The comments a PDF carries from a Doc Review Diff export, read once per version of the file. */
   async function sharedIn(doc: DocRow): Promise<SharedReview | null> {
     if (doc.kind !== "pdf") return null;
     const version = await deps.currentVersion(doc);
@@ -171,7 +171,7 @@ export function createExchange(deps: {
         ? {
             path: original.absPath,
             kind: original.kind,
-            // A document Doc Review has not seen has none of them yet.
+            // A document Doc Review Diff has not seen has none of them yet.
             newThere: store.getDoc(original.id) ? store.countPending(original.id, shared.comments) : shared.comments.length,
           }
         : null,
@@ -181,7 +181,7 @@ export function createExchange(deps: {
   /** Merges the comments `source` carries into `target`: the PDF itself, or the file they were written on. */
   async function importInto(source: DocRow, target: DocRow): Promise<{ added: number; updated: number }> {
     const shared = await sharedIn(source);
-    if (!shared) throw new Error("This PDF carries no comments from Doc Review.");
+    if (!shared) throw new Error("This PDF carries no comments from Doc Review Diff.");
     if (!isPaged(target.kind)) throw new Error("Comments from a PDF go into a PDF, Word, or PowerPoint file.");
     const row = store.upsertDoc(target.hostId, target.absPath, target.kind);
     const targetName = path.posix.basename(target.absPath);

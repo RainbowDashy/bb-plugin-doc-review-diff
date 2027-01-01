@@ -108,7 +108,7 @@ describe("revision RPCs", () => {
     type Handlers = { [K in keyof Contract]: (input: import("zod").z.infer<Contract[K]["input"]>) => Promise<import("zod").z.infer<Contract[K]["output"]>> };
     let handlers!: Handlers;
     const bb = {
-      pluginId: "doc-review",
+      pluginId: "doc-review-diff",
       storage: {
         database: () => db,
         migrate: (_db: unknown, migrations: string[]) => { for (const sql of migrations) db.exec(sql); },

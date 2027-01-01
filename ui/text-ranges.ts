@@ -238,7 +238,7 @@ function publishHighlights(): void {
   if (!api || !HighlightCtor) return;
   for (const layer of LAYERS) {
     const ranges = [...registry.values()].flatMap((entry) => entry[layer]);
-    const name = `doc-review-${layer}`;
+    const name = `doc-review-diff-${layer}`;
     if (ranges.length === 0) api.delete(name);
     else api.set(name, new HighlightCtor(...ranges));
   }

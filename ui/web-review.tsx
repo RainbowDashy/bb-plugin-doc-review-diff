@@ -366,7 +366,7 @@ function WebReview({
       await install();
       setActive(true);
     } catch (cause) {
-      console.warn(`Doc Review could not start on this page: ${errorText(cause)}`);
+      console.warn(`Doc Review Diff could not start on this page: ${errorText(cause)}`);
     } finally {
       setBusy(false);
     }

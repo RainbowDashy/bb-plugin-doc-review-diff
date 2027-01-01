@@ -348,7 +348,7 @@ export const WEB_UI_SCRIPT = String.raw`(function () {
     items.push(button(T.comments + (open ? " " + open : ""), function () { state.listOpen = !state.listOpen; render(); }, { pressed: state.listOpen }));
     items.push(button(state.sending ? T.sending : T.send + (state.drafts ? " " + state.drafts : ""), send, { cls: "primary", disabled: !state.drafts || state.sending, title: T.sendTitle }));
     items.push(button("×", function () { toPlugin({ type: "close" }); }, { cls: "icon", title: T.stop }));
-    return h("div", { class: "bar panel", role: "toolbar", "aria-label": "Doc Review" }, items);
+    return h("div", { class: "bar panel", role: "toolbar", "aria-label": "Doc Review Diff" }, items);
   }
 
   function composerPanel() {

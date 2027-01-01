@@ -1,6 +1,6 @@
 ## What you get
 
-- A side-panel tab for Markdown, PDF, Word, PowerPoint, Excel, and HTML files, plus a **Doc Review Diff** sidebar page with commented files, recents, and a folder browser.
+- A side-panel tab for Markdown, PDF, Word, PowerPoint, Excel, and HTML files, plus a chat tab for reviewing files attached to messages.
 - Inline comments on text, drawn page areas, spreadsheet cells and ranges, HTML elements, freehand strokes, or the whole document, with multi-round threads and PDF comment export/import.
 - Live-site review in bb Desktop's browser, keeping comments pinned across reloads and deploys.
 - Timestamped Markdown snapshots, rendered **Inline** and **Split** diffs, raw **Source** diffs, and comparison against sibling `.md` files in the same folder.

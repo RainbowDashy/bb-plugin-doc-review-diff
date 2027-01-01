@@ -14,8 +14,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { isSupportedPath } from "./lib/formats.js";
-import { rpcContract, type Capture, type RecentDocument } from "./src/contract.js";
+import { rpcContract, type Capture } from "./src/contract.js";
 import { reviewCli } from "./src/cli.js";
 import { createAttachments } from "./src/attachments.js";
 import { createExchange } from "./src/exchange.js";
@@ -29,10 +28,8 @@ import { MIGRATIONS, ReviewStore, type Db, type DocRow } from "./src/store.js";
 import {
   docKindFor,
   draftReply,
-  HTML_EXTENSIONS,
   isDrawing,
   isPaged,
-  MARKDOWN_EXTENSIONS,
   sharedWithOthers,
   type ReviewComment,
   type ReviewDoc,
@@ -62,10 +59,8 @@ const SHOTS_MAX = 8;
 const HTML_MAX_BYTES = 20 * 1024 * 1024;
 const NO_PROJECT =
   "This file is not in a project, so a new chat cannot be started from here.";
-const RECENTS_KEY = "recent-documents";
 /** The name exported comments are signed with, as last used. */
 const SIGNER_KEY = "export-signer";
-const RECENTS_LIMIT = 12;
 
 /** Thrown where pages are needed but LibreOffice cannot make them. */
 class NeedsLibreOfficeError extends Error {
@@ -125,11 +120,6 @@ export default async function plugin(bb: BbPluginApi) {
   const renderer = new Renderer(dataDir);
 
   const settings = bb.settings.define({
-    rememberRecents: {
-      type: "boolean",
-      label: "Remember recently opened documents",
-      default: true,
-    },
     libreOfficePath: {
       type: "string",
       label: "LibreOffice executable",
@@ -267,30 +257,6 @@ export default async function plugin(bb: BbPluginApi) {
 
   async function readSigner(): Promise<string | null> {
     return (await bb.storage.kv.get<string>(SIGNER_KEY)) || null;
-  }
-
-  async function readRecents(): Promise<RecentDocument[]> {
-    return (await bb.storage.kv.get<RecentDocument[]>(RECENTS_KEY)) ?? [];
-  }
-
-  async function rememberDocument(doc: DocRow): Promise<void> {
-    if (!(await settings.get()).rememberRecents) return;
-    const hostId = doc.hostId;
-    const next = [
-      { path: doc.absPath, name: path.posix.basename(doc.absPath), hostId, openedAtMs: Date.now() },
-      ...(await readRecents()).filter((entry) => entry.path !== doc.absPath || entry.hostId !== hostId),
-    ].slice(0, RECENTS_LIMIT);
-    await bb.storage.kv.set(RECENTS_KEY, next);
-  }
-
-  /** The host the Doc Review Diff page browses when the user has not picked one. */
-  async function defaultHostId(): Promise<string> {
-    const local = await files.localHostId();
-    if (local) return local;
-    const hosts = await bb.sdk.hosts.list();
-    const host = hosts.find((candidate) => candidate.status === "connected") ?? hosts[0];
-    if (!host) throw new Error("No host is available to browse.");
-    return host.id;
   }
 
   bb.http.route("GET", PAGE_ROUTE, async (context) => {
@@ -440,35 +406,14 @@ export default async function plugin(bb: BbPluginApi) {
   }
 
   bb.rpc.register(rpcContract, {
-    async "doc.open"({ path: rawPath, source, remember }) {
+    async "doc.open"({ path: rawPath, source }) {
       const kind = docKindFor(rawPath);
       if (!kind) {
         throw new Error("Doc Review Diff opens Markdown, PDF, Word, PowerPoint, Excel, and HTML files.");
       }
       const { absPath, hostId } = await files.resolve(rawPath, source);
       const doc = store.upsertDoc(hostId, absPath, kind);
-      const dto = await toDto(doc, await currentVersion(doc));
-      if (remember) await rememberDocument(doc);
-      return { doc: dto };
-    },
-
-    async "doc.get"({ docId }) {
-      const doc = requireDoc(docId);
       return { doc: await toDto(doc, await currentVersion(doc)) };
-    },
-
-    async "docs.list"() {
-      return {
-        docs: store.listDocsWithCounts(100).map((doc) => ({
-          id: doc.id,
-          kind: doc.kind,
-          name: docName(doc),
-          absPath: doc.absPath,
-          hostId: doc.hostId,
-          counts: doc.counts,
-          lastActivity: doc.lastActivity,
-        })),
-      };
     },
 
     async "doc.version"({ docId }) {
@@ -643,41 +588,6 @@ export default async function plugin(bb: BbPluginApi) {
         if (index >= reader.summary.sheets.length) throw new Error("This workbook has no such sheet.");
         return { sheet: await reader.readSheet(index) };
       });
-    },
-
-    async hosts() {
-      const hosts = await bb.sdk.hosts.list();
-      return { hosts: hosts.map((host) => ({ id: host.id, name: host.name, status: host.status })) };
-    },
-
-    async browse({ hostId, path: directory }) {
-      const targetHost = hostId ?? (await defaultHostId());
-      const listing = await bb.sdk.hosts.directory({
-        hostId: targetHost,
-        ...(directory ? { path: directory } : {}),
-      });
-      const openable = (name: string) =>
-        isSupportedPath(name) ||
-        [...MARKDOWN_EXTENSIONS, ...HTML_EXTENSIONS].some((extension) => name.toLowerCase().endsWith(`.${extension}`));
-      return {
-        hostId: targetHost,
-        directory: listing.directory,
-        parent: listing.parent,
-        entries: listing.entries
-          .filter((entry) => entry.kind === "directory" || openable(entry.name))
-          .sort((left, right) =>
-            left.kind !== right.kind ? (left.kind === "directory" ? -1 : 1) : left.name.localeCompare(right.name),
-          ),
-      };
-    },
-
-    async recents() {
-      return { recents: await readRecents() };
-    },
-
-    async "recents.clear"() {
-      await bb.storage.kv.set(RECENTS_KEY, []);
-      return { recents: [] };
     },
 
     async "comments.list"({ docId }) {

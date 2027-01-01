@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { defineMessages, messagesNow, useMessages } from "@/lib/i18n";
 import { ReviewOpener } from "./review-opener";
-import { iconFor } from "./reviews-page";
+import { iconFor } from "./labels";
 import { errorText, useReviewRpc } from "./use-review";
 
 interface AttachedFile {

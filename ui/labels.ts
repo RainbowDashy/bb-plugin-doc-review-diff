@@ -1,7 +1,16 @@
 // Words the panel shares between views: where a comment points, who wrote a
 // reply, a comment's status, and the server's errors in the panel's language.
 import { defineMessages, getLang, pluralRu, type Lang } from "@/lib/i18n";
-import { AUTHOR_WORDS, PLACE_WORDS, type CommentStatus, type DocKind } from "../src/types";
+import { familyIcon } from "@/components/viewer/family";
+import { AUTHOR_WORDS, docKindFor, PLACE_WORDS, type CommentStatus, type DocKind } from "../src/types";
+
+export function iconFor(path: string): string {
+  // A live site is listed by its address.
+  if (/^https?:\/\//.test(path)) return "Globe";
+  const kind = docKindFor(path);
+  if (kind === "html") return "Code";
+  return kind === "md" || kind === "web" || kind === null ? "FileText" : familyIcon(kind);
+}
 
 const slideRu = (slide: boolean) => (slide ? "Слайд" : "Страница");
 
@@ -58,7 +67,6 @@ const SERVER_ERRORS_RU: [RegExp, (match: RegExpExecArray) => string][] = [
   [/^Not a web address\.$/, () => "Это не веб-адрес."],
   [/^Doc Review Diff comments on http and https pages\.$/, () => "Doc Review Diff комментирует только страницы http и https."],
   [/^This kind of document has no pages\.$/, () => "У документа такого вида нет страниц."],
-  [/^No host is available to browse\.$/, () => "Нет машины, на которой можно посмотреть папки."],
   [/^There are no draft comments to send\.$/, () => "Нет черновиков, которые можно отправить."],
   [
     /^Doc Review Diff opens Markdown, PDF, Word, PowerPoint, Excel, and HTML files\.$/,

@@ -237,13 +237,6 @@ const sheetDataSchema = z.custom<SheetData>(
 /** BCP 47 tag from the browser; formats dates and numbers like Excel would there. */
 const localeSchema = z.string().max(64).optional();
 
-const recentSchema = z.object({
-  path: z.string(),
-  name: z.string(),
-  hostId: z.string().nullable(),
-  openedAtMs: z.number(),
-});
-
 const sendTargetSchema = z.discriminatedUnion("kind", [
   z
     .object({
@@ -283,8 +276,6 @@ export const rpcContract = defineRpcContract({
       .object({
         path: z.string().min(1),
         source: openerSourceSchema,
-        /** Add it to the Doc Review page's recent files. */
-        remember: z.boolean().optional(),
       })
       .strict(),
     output: z.object({ doc: docSchema }),
@@ -320,31 +311,6 @@ export const rpcContract = defineRpcContract({
   "web.capture": {
     input: z.object({ threadId: z.string().min(1), tabId: z.string().min(1) }).strict(),
     output: z.object({ token: z.string() }),
-  },
-  "doc.get": {
-    input: z.object({ docId: z.string() }).strict(),
-    output: z.object({ doc: docSchema }),
-  },
-  "docs.list": {
-    input: z.null(),
-    output: z.object({
-      docs: z.array(
-        z.object({
-          id: z.string(),
-          kind: kindSchema,
-          name: z.string(),
-          absPath: z.string(),
-          hostId: z.string().nullable(),
-          counts: z.object({
-            draft: z.number(),
-            sent: z.number(),
-            replied: z.number(),
-            resolved: z.number(),
-          }),
-          lastActivity: z.number(),
-        }),
-      ),
-    }),
   },
   "doc.version": {
     input: z.object({ docId: z.string() }).strict(),
@@ -418,46 +384,6 @@ export const rpcContract = defineRpcContract({
       .object({ docId: z.string(), index: z.number().int().min(0), locale: localeSchema })
       .strict(),
     output: z.object({ sheet: sheetDataSchema }),
-  },
-  hosts: {
-    input: z.null(),
-    output: z.object({
-      hosts: z.array(
-        z.object({
-          id: z.string(),
-          name: z.string(),
-          status: z.enum(["connected", "disconnected"]),
-        }),
-      ),
-    }),
-  },
-  browse: {
-    input: z
-      .object({
-        hostId: z.string().nullable().optional(),
-        path: z.string().nullable().optional(),
-      })
-      .strict(),
-    output: z.object({
-      hostId: z.string(),
-      directory: z.string(),
-      parent: z.string().nullable(),
-      entries: z.array(
-        z.object({
-          name: z.string(),
-          path: z.string(),
-          kind: z.enum(["directory", "file"]),
-        }),
-      ),
-    }),
-  },
-  recents: {
-    input: z.null(),
-    output: z.object({ recents: z.array(recentSchema) }),
-  },
-  "recents.clear": {
-    input: z.null(),
-    output: z.object({ recents: z.array(recentSchema) }),
   },
   "doc.pageText": {
     input: z
@@ -579,4 +505,3 @@ export type Capture = z.infer<typeof captureSchema>;
 export type ViewerLink = z.infer<typeof linkSchema>;
 export type NeedsLibreOffice = z.infer<typeof needsLibreOfficeSchema>;
 export type WorkbookSummary = z.infer<typeof workbookSummarySchema>;
-export type RecentDocument = z.infer<typeof recentSchema>;

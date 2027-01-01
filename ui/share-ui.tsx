@@ -242,12 +242,12 @@ export function SharedBanner({
   doc,
   shared,
   onImported,
-  onOpen,
+  onOpenOriginal,
 }: {
   doc: ReviewDoc;
   shared: SharedSummary;
   onImported: () => void;
-  onOpen: (docId: string) => void;
+  onOpenOriginal: (path: string) => void;
 }) {
   const t = useMessages(messages);
   const rpc = useReviewRpc();
@@ -264,10 +264,12 @@ export function SharedBanner({
       const result = await rpc.call("comments.import", { docId: doc.id, into });
       const now = messagesNow(messages);
       if (into === "here") toast.success(now.imported(result.added, result.updated, null));
-      else
+      else {
+        const originalPath = shared.original?.path;
         toast.success(now.imported(result.added, result.updated, result.name), {
-          action: { label: now.open, onClick: () => onOpen(result.docId) },
+          ...(originalPath ? { action: { label: now.open, onClick: () => onOpenOriginal(originalPath) } } : {}),
         });
+      }
       onImported();
     } catch (cause) {
       toast.error(messagesNow(messages).couldNotImport(errorText(cause)));

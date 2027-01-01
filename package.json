@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-doc-review-diff",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Review and comment on Markdown, PDF, Office, and HTML files beside chat, with timestamped snapshots and inline or split Markdown diffs.",
   "license": "MIT",
   "author": "RainbowDashy",

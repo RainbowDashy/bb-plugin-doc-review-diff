@@ -84,9 +84,6 @@ const SHEET_SHARE = 0.55;
 /** Whether the comment list beside the document is tucked away, kept across files. */
 const LIST_HIDDEN_KEY = "doc-review-diff:list-hidden";
 
-/** The Doc Review Diff page's path (reviews-page.tsx), where a document opens on its own. */
-const PAGE_PATH = "doc-review-diff";
-
 const TOOL_ICONS: Record<DrawTool, string> = { pen: "Edit", line: "Line", arrow: "ArrowUpRight", rect: "Square" };
 
 const messages = defineMessages(
@@ -597,6 +594,24 @@ function linkDocumentFor(
   return undefined;
 }
 
+function previewTargetFor(
+  absPath: string,
+  linkDocument: MarkdownDocument,
+  previewHostId: string | null,
+) {
+  const rootPath = linkDocument?.rootPath ?? null;
+  const prefix = rootPath === "/" ? "/" : `${rootPath ?? ""}/`;
+  const relative = rootPath !== null && absPath.startsWith(prefix) ? absPath.slice(prefix.length) : null;
+  const shared = linkDocument?.target;
+  if (relative !== null && shared?.kind === "workspace") {
+    return { kind: "workspace" as const, environmentId: shared.environmentId, path: relative };
+  }
+  if (relative !== null && shared?.kind === "thread-storage") {
+    return { kind: "thread-storage" as const, threadId: shared.threadId, path: relative };
+  }
+  return previewHostId ? { kind: "host" as const, hostId: previewHostId, path: absPath } : null;
+}
+
 export function Workspace({
   doc,
   source,
@@ -638,18 +653,7 @@ export function Workspace({
         toast.error(words.linkOutside);
         return;
       }
-      const rootPath = linkDocument?.rootPath ?? null;
-      const prefix = rootPath === "/" ? "/" : `${rootPath ?? ""}/`;
-      const relative = rootPath !== null && link.path.startsWith(prefix) ? link.path.slice(prefix.length) : null;
-      const shared = linkDocument?.target;
-      const target =
-        relative !== null && shared?.kind === "workspace"
-          ? { kind: "workspace" as const, environmentId: shared.environmentId, path: relative }
-          : relative !== null && shared?.kind === "thread-storage"
-            ? { kind: "thread-storage" as const, threadId: shared.threadId, path: relative }
-            : doc.previewHostId
-              ? { kind: "host" as const, hostId: doc.previewHostId, path: link.path }
-              : null;
+      const target = previewTargetFor(link.path, linkDocument, doc.previewHostId);
       // Older bb builds have no file preview to open.
       const opened =
         target !== null &&
@@ -660,6 +664,19 @@ export function Workspace({
       }
     },
     [doc.absPath, doc.previewHostId, linkDocument, navigate],
+  );
+  const openOriginalFile = useCallback(
+    (absPath: string) => {
+      const target = previewTargetFor(absPath, linkDocument, doc.previewHostId);
+      const opened =
+        target !== null &&
+        typeof navigate.experimental_openFilePreview === "function" &&
+        navigate.experimental_openFilePreview({ target, location: null, opener: "review" });
+      if (!opened) {
+        toast.error(messagesNow(messages).linkNotOpened);
+      }
+    },
+    [doc.previewHostId, linkDocument, navigate],
   );
   const instanceId = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -1490,7 +1507,7 @@ export function Workspace({
             refetch();
             reloadShared();
           }}
-          onOpen={(docId) => navigate.toPluginPanel(PAGE_PATH, { subPath: `doc/${docId}` })}
+          onOpenOriginal={openOriginalFile}
         />
       ) : null}
       <div className="flex min-h-0 flex-1">

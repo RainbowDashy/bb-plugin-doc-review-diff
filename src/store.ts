@@ -326,30 +326,6 @@ export class ReviewStore {
     ).map(toDoc);
   }
 
-  /** Documents that have comments, most recently active first. */
-  listDocsWithCounts(limit: number): (DocRow & {
-    counts: Record<CommentStatus, number>;
-    lastActivity: number;
-  })[] {
-    const rows = this.db
-      .prepare(
-        `SELECT d.*,
-           SUM(c.status = 'draft') AS draft,
-           SUM(c.status = 'sent') AS sent,
-           SUM(c.status = 'replied') AS replied,
-           SUM(c.status = 'resolved') AS resolved,
-           MAX(c.updated_at) AS last_activity
-         FROM docs d JOIN comments c ON c.doc_id = d.id
-         GROUP BY d.id ORDER BY last_activity DESC LIMIT ?`,
-      )
-      .all(limit) as (RawDoc & Record<CommentStatus, number> & { last_activity: number })[];
-    return rows.map((row) => ({
-      ...toDoc(row),
-      counts: { draft: row.draft, sent: row.sent, replied: row.replied, resolved: row.resolved },
-      lastActivity: row.last_activity,
-    }));
-  }
-
   listComments(docId: string): ReviewComment[] {
     const rows = this.db
       .prepare(`SELECT * FROM comments WHERE doc_id = ? ORDER BY seq`)

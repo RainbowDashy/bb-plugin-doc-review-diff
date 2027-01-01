@@ -115,7 +115,7 @@ describe("revision RPCs", () => {
         kv: { get: async () => null, set: async () => {} },
       },
       onDispose: (fn: () => void) => dispose.push(fn),
-      settings: { define: () => ({ get: async () => ({ rememberRecents: false, chromePath: "", libreOfficePath: "" }) }) },
+      settings: { define: () => ({ get: async () => ({ chromePath: "", libreOfficePath: "" }) }) },
       log: { warn: (message: string) => warnings.push(message) },
       http: { route: () => {} },
       cli: { register: () => {} },

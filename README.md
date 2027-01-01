@@ -53,7 +53,6 @@ The plugin never modifies the reviewed file on disk; only the agent you send com
 - **Text, areas, cells, elements, and drawings:** Select text (`Cmd+Option+M` / `Ctrl+Alt+M`), draw a box on PDF pages or slides, select spreadsheet cells or ranges, pick HTML elements, sketch with Pen / Line / Arrow / Box tools, or comment on the whole document.
 - **Multi-round threads:** Send drafts to the current chat (next message, queued, or immediate) or to a new chat with the same project, workspace, and model. Agent notes from `resolve` and `reply` appear live in each comment's thread, where you can reply for another round.
 - **PDF comment exchange:** Export PDF, Word, or PowerPoint comments into an annotated PDF (with highlights, boxes, drawings, numbered badges, summary pages, and embedded JSON) that another **Doc Review Diff** (or upstream Doc Review) installation can import and merge back.
-- **Sidebar page:** Open **Doc Review Diff** in the sidebar to see commented documents and their status counts, recent files, a folder browser, and a path input.
 
 ## For agents
 
@@ -86,7 +85,6 @@ Files on remote bb machines are copied to the server for rendering, up to 64 MB.
 
 | Setting | Default | Effect |
 | --- | --- | --- |
-| Remember recently opened documents | on | Keeps the last 12 files opened from the Doc Review Diff page in its Recent list |
 | LibreOffice executable | empty | Full path to `soffice` when it is not on `PATH` |
 | Chrome executable | empty | Full path to Chrome, Chromium, or Edge when it is not on `PATH` |
 

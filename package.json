@@ -40,7 +40,11 @@
     "secondaryCategories": [
       "code-and-reviews"
     ],
-    "screenshots": []
+    "screenshots": [
+      "./screenshots/inline-diff-comments.png",
+      "./screenshots/split-diff.png",
+      "./screenshots/source-diff.png"
+    ]
   },
   "scripts": {
     "build": "env -u BB_CLI bb plugin build .",
